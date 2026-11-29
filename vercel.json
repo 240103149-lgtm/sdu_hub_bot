@@ -28,6 +28,8 @@
           "academic_calendar.py",
           "canteen.py",
           "campus_events.py",
+          "announcements.py",
+          "announcements_bot.py",
           "notifications.py",
           "notifications_bot.py",
           "student_schedule.py",

@@ -1,4 +1,5 @@
-"""Class (15 min) and Moodle deadline (12 h) reminders.
+"""Class (15 min) and Moodle deadline (12 h) reminders, and new university
+announcements for students subscribed to them (announcements.py).
 
 Two ways to run the check:
 
@@ -183,11 +184,28 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
                                  "moodle:expired:" + _session_tag(session)))
             else:
                 log.warning("Deadline reminders skipped: Moodle unavailable")
+    if enabled(data, "announcement_notifications"):
+        import announcements
+
+        try:
+            feed = await announcements.fetch_announcements(lang)
+            news = i18n.section(lang, "announcements")
+            for item in announcements.due_for(data, feed["items"], stamp):
+                key = "ann:" + item["id"]
+                summary = item.get("summary") or ""
+                summary = summary if len(summary) <= 300 else summary[:299].rstrip() + "…"
+                messages.append((key, int(announcements.timestamp(item)), news["push"].format(
+                    source=news["sources"][item["source"]], title=item["title"],
+                    summary=summary, url=item["url"]).replace("\n\n\n", "\n\n").strip(), key))
+        except announcements.FeedError:
+            log.warning("Announcement alerts skipped: no source available")
     store = bot_store.current()
     for key, event_time, text, claim in messages:
         if key.startswith("class:") and (not enabled(data, "class_notifications") or data.get("portal") != portal):
             continue
         if key.startswith("deadline:") and not enabled(data, "deadline_notifications"):
+            continue
+        if key.startswith("ann:") and not enabled(data, "announcement_notifications"):
             continue
         if key in sent:
             continue
@@ -227,8 +245,7 @@ async def _release(store, claim, claimed):
 async def tick(context) -> None:
     app = context.application
     now = datetime.now(rooms.CAMPUS_TZ)
-    users = [uid for uid, data in app.user_data.items()
-             if enabled(data, "class_notifications") or enabled(data, "deadline_notifications")]
+    users = [uid for uid, data in app.user_data.items() if bot_store.subscribed(data)]
     # Batch users so a large installation doesn't create an unbounded task list.
     for offset in range(0, len(users), 20):
         results = await asyncio.gather(*(check_user(app, uid, now) for uid in users[offset:offset + 20]),

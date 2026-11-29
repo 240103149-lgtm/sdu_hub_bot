@@ -160,6 +160,22 @@ async def public_events():
         raise HTTPException(status_code=503, detail="SDU Life is temporarily unavailable") from None
 
 
+@app.get("/api/announcements")
+async def public_announcements(lang: str = "en", topic: str = "all", source: str = "all"):
+    """US: the latest official announcements (sdu.edu.kz + Instagram), filterable by topic."""
+    import announcements
+
+    if topic not in ("all", *announcements.TOPICS) or source not in ("all", *announcements.SOURCES):
+        raise HTTPException(status_code=422, detail="unknown topic or source")
+    try:
+        feed = await announcements.fetch_announcements(core.normalize_lang(lang))
+    except announcements.FeedError:
+        raise HTTPException(status_code=503, detail="Announcements are temporarily unavailable") from None
+    return {"items": announcements.select(feed["items"], topic, source)[:30], "sources": feed["sources"],
+            "stale": feed["stale"], "topics": list(announcements.TOPICS),
+            "instagram_url": announcements.INSTAGRAM_PROFILE}
+
+
 @app.get("/api/schedule")
 def public_schedule(course: str = "", offset: int = 0):
     if len(course) > 100 or not 0 <= offset <= 10000:

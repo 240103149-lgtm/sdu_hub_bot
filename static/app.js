@@ -50,6 +50,7 @@
 
     renderEvents();
     renderWeek();
+    if ($("panel-events").classList.contains("active")) loadNews(); else if (newsFeed) renderNews();
     if ($('account-dialog').open) renderAccountDialog();
     guideLoaded = false;
     if ($("panel-guide").classList.contains("active")) loadGuide();
@@ -165,6 +166,7 @@
     if (name === "guide" && !guideLoaded) loadGuide();
     window.scrollTo({ top: 0, behavior: "instant" });
     if (name === "events" && !eventFeed) loadEvents();
+    if (name === "events" && newsLang !== lang) loadNews();
     if (name === "schedule") loadWeek();
   }
   document.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => showTab(button.dataset.view)));
@@ -361,6 +363,65 @@
   $('events-upcoming').addEventListener('click', () => { showPast = false; renderEvents(); });
   $('events-all').addEventListener('click', () => { showPast = true; renderEvents(); });
   $('refresh-events').addEventListener('click', loadEvents);
+
+  /* --- announcements: sdu.edu.kz + Instagram, by topic --- */
+  let newsFeed = null, newsLang = null, newsBusy = false, newsError = false, newsTopic = 'all', newsSource = 'all';
+  const NEWS_TOPICS = ['all', 'academic', 'events', 'admission', 'scholarships', 'career', 'international', 'research', 'sports', 'general'];
+  const safeNewsURL = (url) => /^https:\/\/(sdu\.edu\.kz|(www\.)?instagram\.com)\/[^\s"<>]*$/.test(url || '');
+  function renderNews() {
+    const topics = t('newsTopics') || {}, sources = t('newsSources') || {};
+    const topicBox = $('news-topics'); topicBox.replaceChildren();
+    NEWS_TOPICS.forEach(name => {
+      const b = el('button', 'chip', topics[name] || name); b.type = 'button';
+      b.setAttribute('aria-pressed', String(newsTopic === name));
+      b.addEventListener('click', () => { newsTopic = name; renderNews(); });
+      topicBox.append(b);
+    });
+    const sourceBox = $('news-sources'); sourceBox.replaceChildren();
+    ['all', 'website', 'instagram'].forEach(name => {
+      const b = el('button', '', sources[name] || name); b.type = 'button';
+      b.setAttribute('aria-pressed', String(newsSource === name));
+      b.addEventListener('click', () => { newsSource = name; renderNews(); });
+      sourceBox.append(b);
+    });
+    const notes = [];
+    if (newsFeed?.stale) notes.push(t('newsStale'));
+    if (newsFeed?.sources?.instagram === 'off' && newsSource !== 'website') notes.push(t('newsInstagramOff'));
+    $('news-status').textContent = notes.join(' ');
+    const list = $('news-list'); list.replaceChildren();
+    if (!newsFeed) {
+      const box = el('div', 'empty-state'); box.append(el('p', '', t(newsError ? 'newsError' : 'newsLoading')));
+      if (newsError) { const retry = el('button', 'text-button', t('retry')); retry.style.marginTop = '16px'; retry.addEventListener('click', loadNews); box.append(retry); }
+      list.append(box); return;
+    }
+    const rows = newsFeed.items.filter(item => (newsTopic === 'all' || item.topics.includes(newsTopic)) && (newsSource === 'all' || item.source === newsSource));
+    if (!rows.length) { const box = el('div', 'empty-state'); box.append(el('p', '', t('newsEmpty'))); list.append(box); return; }
+    rows.slice(0, 20).forEach(item => {
+      const card = el('article', 'news-card');
+      const when = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Almaty', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(item.published));
+      card.append(el('p', 'news-meta', `${item.source === 'instagram' ? '📸' : '🌐'} ${sources[item.source] ? sources[item.source].replace(/^\S+\s/, '') : item.source} · ${when}`));
+      card.append(el('h3', '', item.title));
+      if (item.summary) card.append(el('p', '', item.summary.length > 220 ? item.summary.slice(0, 219) + '…' : item.summary));
+      const tags = el('div', 'news-tags'); item.topics.forEach(name => tags.append(el('span', '', topics[name] || name))); card.append(tags);
+      if (safeNewsURL(item.url)) { const a = el('a', 'text-button', t('newsOpen') + ' →'); a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; card.append(a); }
+      list.append(card);
+    });
+  }
+  async function loadNews() {
+    if (newsBusy) return;
+    newsBusy = true; newsError = false;
+    const requested = lang;
+    if (newsLang !== requested) newsFeed = null;
+    renderNews();
+    try {
+      const res = await fetch('/api/announcements?lang=' + encodeURIComponent(requested));
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      if (!Array.isArray(data.items)) throw new Error();
+      if (requested === lang) { newsFeed = data; newsLang = requested; }
+    } catch { newsError = true; }
+    finally { newsBusy = false; renderNews(); if (newsLang !== lang && !newsError) loadNews(); }
+  }
 
   function formatDate(value) {
     const [year, month, day] = value.split('-');

@@ -1,12 +1,13 @@
 # SDU Hub — campus events and reminders
 
-Updated: 23 November 2026. Existing US1–US13 numbering is retained; these additions are US14 and US15. US4 is extended to use SDU Life.
+Updated: 29 November 2026. Existing US1–US13 numbering is retained; these additions are US14, US15 and US16. US4 is extended to use SDU Life.
 
 | Story | User story | Acceptance criteria |
 | --- | --- | --- |
 | US4 — live campus events | As an SDU student, I want to discover university events from SDU Life so that I can take part in campus activities. | The bot and website show published titles, dates, campus-local times, venues, organizers and descriptions from the anonymous SDU Life homepage. Missing information is not guessed. Event details link to SDU Life; registration may require sign-in. Past events are hidden by default. A failed refresh is labelled when cached data is used. |
 | US14 — deadline reminder | As a student with linked Moodle, I want a reminder 12 hours before an assignment is due so that I have time to complete it. | The student enables deadline reminders in Account → Reminders. Within the last 12 hours the bot sends the course, task, due time and time remaining. No reminders are sent before this window or after the due time. Completed tasks disappear from Moodle's action-events feed. Opening events are excluded. Each due date is notified once; a changed due date creates a new reminder. Disabling reminders or unlinking Moodle stops future reminders. |
 | US15 — class reminder | As a student, I want my course and room 15 minutes before class so that I can get there on time. | The student enables class reminders through /notify. Classes come only from the linked MySDU Course Schedule; no section picker or campus-export fallback is used. Messages include the course, start time and room. No reminder is sent before the 15-minute window, after the class starts or outside the configured teaching term. Unlinking MySDU or disabling class reminders stops future messages. Different students' accounts and preferences are isolated. |
+| US16 — university announcements | As a student, I want to view the latest announcements from the university's official website and Instagram, filter them by topic, and subscribe to notifications, so that I can stay informed about relevant university updates. | `/news` (also 📰 in the keyboard and main menu, the AI assistant and the website's Campus page) lists the newest posts from sdu.edu.kz in the student's language and from the official Instagram, each with date, source, topics and a link. Topic buttons (Academic, Events, Admission, Scholarships, Career, International, Research, Sports, General) and source buttons filter the same card. 🔔 Alerts lets the student switch new-post alerts on/off and choose topics (none = all). Only posts published after subscribing are sent, each once, at most 3 per check; alerts use the same scheduler as US14/US15, including Vercel + Redis. If a source is down the other is still shown and the failure is labelled; a format change is an error, not "no news". Instagram is shown only when an official Graph API token is configured; otherwise the card says it is not connected and links to the account. |
 | Website — shared features | As a student, I want one clear place for university answers, events and my week so that I can plan without searching different pages. | Responsive Apple-inspired layout; three interface languages; keyboard-accessible navigation; live events with detail dialogs; working AI chat and registration guide; automatic account-backed MySDU timetable and Moodle deadlines; no manual course search or section picker. Samples on the homepage are labelled as previews. |
 
 ## Reminder setup
@@ -49,6 +50,17 @@ The website now has its own authenticated My week: MySDU classes and Moodle dead
 `campus_events.py` reads only `https://life.sdu.edu.kz/en` without credentials. It parses the publicly rendered Next.js Flight event array, including UTF-8 long-text records, without executing source scripts. Only approved HTTPS image hosts are retained. A five-minute in-memory cache coalesces concurrent reads. On a failed refresh, data up to one hour old is marked `stale`; older data is discarded. A changed source format is an availability error, not a claim that there are zero events. The Telegram interface can fall back to the existing curated event file; the website offers retry.
 
 `/api/events` returns `events`, `source`, `fetched_at` (Unix seconds) and `stale`. `/api/schedule` searches the existing public campus export, returns at most 30 sections per page and includes the export's validity metadata. Neither endpoint returns personal student data.
+
+## Announcement sources (US16)
+
+`announcements.py` reads two official sources:
+
+- **sdu.edu.kz** through the public WordPress REST API (`/wp-json/wp/v2/posts`), one "homepage news" category per language (en 80, ru 141, kk 608). No credentials are needed. Titles and excerpts are stripped of HTML; only `https://sdu.edu.kz` links are kept.
+- **Instagram @sdukz** through the Instagram Graph API. Instagram has no anonymous API and scraping its pages is not allowed, so the university's media office must issue a token: set `INSTAGRAM_ACCESS_TOKEN` (Instagram Login), or that token plus `INSTAGRAM_USER_ID` for a business account linked to a Facebook page. Until then the website source works alone. The token is never logged or returned by any endpoint.
+
+Topics are assigned from kk/ru/en keywords (matched at the start of words) because neither source labels posts by subject; a post can have several topics, and one with none is "General". Each source is cached for 5 minutes; after a failed refresh the last copy (up to 1 hour old) is shown as stale. `GET /api/announcements?lang=&topic=&source=` returns at most 30 items plus each source's status. `ANNOUNCEMENTS_LIVE=off` disables fetching.
+
+Alerts: `announcement_notifications`, `announcement_topics` and `announcements_since` are stored with the student's other preferences; `notifications.check_user` sends posts published after `announcements_since` and within the last 20 hours, deduplicated like the other reminders.
 
 ## Verification
 

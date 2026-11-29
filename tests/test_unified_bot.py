@@ -199,14 +199,14 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             for old in ['/deadline', '/grade', '/documents', '/unlink', '/login']:
                 self.assertNotIn(old, sent['text'])
             keyboard = sent['reply_markup'].keyboard  # under the message field, in a private chat
-            self.assertEqual([len(row) for row in keyboard], [2, 2, 2, 1])
+            self.assertEqual([len(row) for row in keyboard], [2, 2, 2, 2])
             self.assertEqual([b.text for row in keyboard for b in row],
                              [telegram_bot.KEYBOARD_LABELS[lang][a] for a in telegram_bot.KEYBOARD_ACTIONS])
         self.app.user_data[-100]['lang'] = 'en'
         await self.update('/start', user_id=-100, chat_type='group')  # a group keeps the inline menu
         keyboard = self.send.call_args.kwargs['reply_markup'].inline_keyboard
         self.assertEqual([b.callback_data for row in keyboard for b in row],
-                         ['menu:deadline', 'menu:grade', 'menu:events', 'menu:rooms', 'menu:guide',
+                         ['menu:deadline', 'menu:grade', 'menu:events', 'menu:news', 'menu:rooms', 'menu:guide',
                           'menu:documents', 'menu:lang'])
         self.ai.assert_not_awaited()
 

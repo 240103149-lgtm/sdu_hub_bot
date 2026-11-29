@@ -13,6 +13,7 @@ The tools reuse the existing feature code - nothing is rebuilt here:
                               else the academic calendar in the knowledge base
     find_free_rooms ......... rooms + rooms_bot (a period or an interval, buttons)
     get_campus_events ....... events_bot (ℹ️ details buttons)
+    get_announcements ....... announcements + announcements_bot (topic filters, alerts)
     get_registration_guide .. core.load_guide + the portal button
     get_required_documents .. documents (official checklist) / documents_bot
     sign_in ................. the shared sign-in conversation (accounts_bot)
@@ -404,6 +405,25 @@ class TelegramToolbox:
             for e in events
         ]}
         return assistant.ToolResult(data, summary=f"[shown: campus events, {len(events)}]")
+
+    async def tool_get_announcements(self, args: dict, lang: str) -> assistant.ToolResult:
+        import announcements
+        import announcements_bot
+
+        topic = args.get("topic") if args.get("topic") in announcements.TOPICS else "all"
+        source = args.get("source") if args.get("source") in announcements.SOURCES else "all"
+        try:
+            feed = await announcements.fetch_announcements(lang)
+        except announcements.FeedError as exc:
+            print(f"[news] {exc}")
+            self.cards.append(Card(announcements_bot.labels(lang)["error"],
+                                   retry_keyboard(f"news:v:{topic}:{source}", lang)))
+            return assistant.ToolResult({"error": "announcements could not be loaded right now"})
+        text, markup = announcements_bot.render_list(feed, lang, topic, source, self.context.user_data, self.private)
+        self.cards.append(Card(text, markup))
+        data = announcements.facts(feed, args)
+        return assistant.ToolResult(data, summary="[shown: announcements: " + "; ".join(
+            f"{item['published'][:10]} {item['title']}" for item in data["announcements"][:5]) + "]")
 
     async def tool_get_registration_guide(self, args: dict, lang: str) -> assistant.ToolResult:
         try:

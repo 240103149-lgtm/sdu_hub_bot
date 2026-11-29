@@ -25,6 +25,9 @@ def settings(data, lang, paused=False):
     keyboard = [
         [InlineKeyboardButton(f"{t['deadlines']} · {state('deadline_notifications')}", callback_data="notify:deadline")],
         [InlineKeyboardButton(f"{t['classes']} · {state('class_notifications')}", callback_data="notify:class")],
+        # New university announcements have their own topic picker (announcements_bot).
+        [InlineKeyboardButton(f"{i18n.section(lang, 'announcements')['notify_row']} · "
+                              f"{state('announcement_notifications')}", callback_data="news:sub")],
     ]
     if not data.get("portal"):
         keyboard.append([InlineKeyboardButton(t["connect_portal"], callback_data="notify:link_portal")])

@@ -10,6 +10,7 @@ from datetime import datetime
 from fastapi import Request, Response, HTTPException
 
 import academic_calendar
+import announcements
 import assistant
 import campus_events
 import grade
@@ -45,7 +46,7 @@ class WebToolbox:
             return assistant.ToolResult({'error': 'Unknown service.'})
         try:
             return await self._run(name, args, lang)
-        except (campus_events.FeedError, rooms.ScheduleError, rooms.SearchError, ValueError, TypeError):
+        except (campus_events.FeedError, announcements.FeedError, rooms.ScheduleError, rooms.SearchError, ValueError, TypeError):
             return assistant.ToolResult({'error': 'The requested service is temporarily unavailable or its filters are invalid. '
                                                  'Explain this instead of claiming no access or inventing data.'})
         except HTTPException:
@@ -70,6 +71,8 @@ class WebToolbox:
             self.portal_loaded = True
         if name == 'get_campus_events':
             return assistant.ToolResult(service_data.event_facts(await campus_events.fetch_events(), args))
+        if name == 'get_announcements':
+            return assistant.ToolResult(announcements.facts(await announcements.fetch_announcements(lang), args))
         if name == 'get_canteen_menu':
             return assistant.ToolResult(service_data.menu_data(args, lang))
         if name == 'canteen_order_total':

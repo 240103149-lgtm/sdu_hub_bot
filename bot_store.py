@@ -102,7 +102,8 @@ def dump(data: dict) -> str:
 
 def subscribed(data: dict) -> bool:
     """True if the scheduled check has anything to do for this student."""
-    return bool((data.get("class_notifications") or data.get("deadline_notifications"))
+    return bool((data.get("class_notifications") or data.get("deadline_notifications")
+                 or data.get("announcement_notifications"))
                 and not data.get("reminders_blocked"))
 
 

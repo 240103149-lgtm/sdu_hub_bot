@@ -17,7 +17,7 @@
   },
   "bot": {
     "start": "Hi, {name}! 👋\n\nI'm **SDU Hub**, your student-life assistant.\n\n💬 **Just write what you need**, for example:\n“What is my grade in discrete math?”\n“Is there a free room tomorrow at 14:00?”\n“When does withdrawal end?”\n\nOr use the buttons under the message field 👇\n\n/account — sign in or unlink your accounts\n/notify — class and deadline reminders\n/lang — Қазақша / Русский / English\n/help — help",
-    "help": "**SDU Hub · Help**\n\n💬 You don't need commands: just ask in your own words. I can show:\n📊 your grades, also for one course\n📅 Moodle deadlines\n🚪 free rooms for a time you choose\n🎉 campus events\n📆 academic calendar dates\n📚 the course registration guide\n📄 enrollment documents\n\n**Commands**\n/start — main menu\n/account — sign in, link Moodle or unlink\n/notify — class and deadline reminders\n/lang — Қазақша / Русский / English\n/help — this help\n\nDuring a sign-in, /cancel stops it. “🆕 New chat” below clears the AI conversation.",
+    "help": "**SDU Hub · Help**\n\n💬 You don't need commands: just ask in your own words. I can show:\n📊 your grades, also for one course\n📅 Moodle deadlines\n🚪 free rooms for a time you choose\n🎉 campus events\n📰 university announcements by topic, with alerts\n📆 academic calendar dates\n📚 the course registration guide\n📄 enrollment documents\n\n**Commands**\n/start — main menu\n/account — sign in, link Moodle or unlink\n/notify — class and deadline reminders\n/news — university announcements and alerts\n/lang — Қазақша / Русский / English\n/help — this help\n\nDuring a sign-in, /cancel stops it. “🆕 New chat” below clears the AI conversation.",
     "choose_lang": "Choose a language:",
     "lang_set": "Language switched to English. Go ahead and ask.",
     "reset": "Conversation history cleared. You can ask a new question.",
@@ -45,6 +45,7 @@
     "deadline": "📅 Deadlines",
     "grade": "📊 Grades",
     "events": "🎉 Events",
+    "news": "📰 News",
     "rooms": "🚪 Free rooms",
     "guide": "📚 Schedule guide",
     "documents": "📄 Documents",
@@ -468,7 +469,35 @@
       "Fri",
       "Sat",
       "Sun"
-    ]
+    ],
+    "newsLabel": "Straight from the university.",
+    "newsTitle": "Announcements",
+    "newsText": "The latest posts from sdu.edu.kz and the official Instagram, sorted by topic.",
+    "newsLoading": "Loading announcements…",
+    "newsError": "Announcements could not be loaded right now.",
+    "newsEmpty": "No announcements for this topic yet.",
+    "newsStale": "Showing the last successful update.",
+    "newsInstagramOff": "Instagram posts are not connected yet.",
+    "newsSubscribe": "Get alerts in Telegram",
+    "newsOpen": "Read",
+    "newsAll": "All sources",
+    "newsTopics": {
+      "all": "All topics",
+      "academic": "🎓 Academic",
+      "events": "🎉 Events",
+      "admission": "🎒 Admission",
+      "scholarships": "💰 Scholarships",
+      "career": "💼 Career",
+      "international": "🌍 International",
+      "research": "🔬 Research",
+      "sports": "🏆 Sports",
+      "general": "📌 General"
+    },
+    "newsSources": {
+      "all": "All sources",
+      "website": "🌐 Website",
+      "instagram": "📸 Instagram"
+    }
   },
   "login": {
     "menu": "Sign in",
@@ -510,6 +539,7 @@
     "deadline": "📅 Deadlines",
     "rooms": "🚪 Free rooms",
     "events": "🎉 Events",
+    "news": "📰 News",
     "guide": "📚 Schedule guide",
     "documents": "📄 Documents",
     "account": "👤 Account",
@@ -567,5 +597,46 @@
     "empty": "No published events in this date range.",
     "open": "Open SDU Life",
     "fallback": "SDU Life is unavailable. Showing the curated campus list."
+  },
+  "announcements": {
+    "title": "📰 University announcements",
+    "showing": "Topic: {topic} · Source: {source}",
+    "stale": "Showing the last successful update. Refresh is temporarily unavailable.",
+    "instagram_off": "📸 Instagram posts are not connected yet. Open the official account with the button below.",
+    "instagram_error": "📸 Instagram is temporarily unavailable.",
+    "website_error": "🌐 The university website is temporarily unavailable.",
+    "empty": "No announcements for this filter yet.",
+    "error": "Announcements could not be loaded right now. Please try again in a minute.",
+    "topics": {
+      "all": "All topics",
+      "academic": "🎓 Academic",
+      "events": "🎉 Events",
+      "admission": "🎒 Admission",
+      "scholarships": "💰 Scholarships",
+      "career": "💼 Career",
+      "international": "🌍 International",
+      "research": "🔬 Research",
+      "sports": "🏆 Sports",
+      "general": "📌 General"
+    },
+    "sources": {
+      "all": "All sources",
+      "website": "🌐 Website",
+      "instagram": "📸 Instagram"
+    },
+    "subscribe": "🔔 Alerts",
+    "on": "On",
+    "off": "Off",
+    "open_website": "🌐 sdu.edu.kz",
+    "open_instagram": "📸 Instagram",
+    "private": "Open a private chat with the bot to manage announcement alerts.",
+    "sub_title": "🔔 Announcement alerts",
+    "sub_text": "I will message you when a new post appears on sdu.edu.kz or the official Instagram. Pick topics below; with none selected you get every topic.",
+    "sub_all": "Topics: all",
+    "sub_some": "Topics: {topics}",
+    "sub_toggle": "New-post alerts",
+    "back": "⬅️ Announcements",
+    "notify_row": "📰 Announcements",
+    "push": "📰 New on {source}\n{title}\n\n{summary}\n\n{url}"
   }
 }

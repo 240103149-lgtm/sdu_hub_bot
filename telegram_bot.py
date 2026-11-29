@@ -256,14 +256,14 @@ async def reply(message, source: str, reply_markup: Any = None) -> None:
             )
 
 
-HOME_ACTIONS = ("deadline", "grade", "events", "rooms", "guide", "documents", "lang")
+HOME_ACTIONS = ("deadline", "grade", "events", "news", "rooms", "guide", "documents", "lang")
 HOME_BUTTONS = {
     lang: [(action, labels[action]) for action in HOME_ACTIONS]
     for lang, labels in i18n.by_lang("home").items()
 }
 # grade, deadline and documents are entry points of the sign-in conversation
 # in accounts_bot, so their buttons are handled there, not by on_menu.
-MENU_PATTERN = r"^menu:(start|help|events|rooms|guide|lang|reset)$"
+MENU_PATTERN = r"^menu:(start|help|events|news|rooms|guide|lang|reset)$"
 
 
 def home_keyboard(lang: str) -> InlineKeyboardMarkup:
@@ -276,14 +276,14 @@ def home_keyboard(lang: str) -> InlineKeyboardMarkup:
 # The keyboard under the message field in private chats. A tap sends the
 # label as a message; the handlers below (and accounts_bot for the actions
 # that may need a sign-in) open the feature without the AI.
-KEYBOARD_ACTIONS = ("account", "calendar", "rooms", "events", "canteen", "guide", "documents")
+KEYBOARD_ACTIONS = ("account", "calendar", "rooms", "events", "news", "canteen", "guide", "documents")
 # Grades and deadlines are buttons inside 👤 Account now. Their labels still
 # work when typed or tapped on an older keyboard.
 OLD_KEYBOARD_ACTIONS = ("grade", "deadline")
 KEYBOARD_LABELS: dict[str, dict[str, str]] = i18n.by_lang("keyboard")
 # Bump when KEYBOARD_ACTIONS or the labels change: chats then get the new
 # keyboard with their next answer.
-KEYBOARD_VERSION = 3
+KEYBOARD_VERSION = 4
 
 
 def reply_keyboard(lang: str) -> ReplyKeyboardMarkup:
@@ -450,6 +450,14 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             # Legacy section links now open the authenticated timetable.
             await show_schedule(update, context)
             return
+        if arg in ("news", "news_sub"):
+            import announcements_bot
+
+            if arg == "news":
+                await announcements_bot.show_list(update, context)
+            else:
+                await announcements_bot.show_subscription(update, context)
+            return
         if arg == "reminders":
             from notifications_bot import cmd_notifications
 
@@ -483,7 +491,9 @@ async def on_keyboard_button(update: Update, context: ContextTypes.DEFAULT_TYPE)
         for card in canteen.render_places(user_lang(update, context)):  # one message per counter
             await reply(update.effective_message, card)
         return
-    handlers = {"rooms": cmd_rooms, "events": cmd_events, "guide": cmd_guide, "account": cmd_account}
+    from announcements_bot import cmd_news
+
+    handlers = {"rooms": cmd_rooms, "events": cmd_events, "news": cmd_news, "guide": cmd_guide, "account": cmd_account}
     if action in handlers:
         context.args = []
         await handlers[action](update, context)
@@ -627,6 +637,7 @@ async def on_guide_retry(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 async def on_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Main-menu buttons use the same feature handlers as slash commands."""
+    from announcements_bot import cmd_news
     from events_bot import cmd_events
     from rooms_bot import cmd_rooms
 
@@ -635,7 +646,7 @@ async def on_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     action = query.data.split(":", 1)[1]
     handlers = {
         "start": cmd_start, "help": cmd_help, "guide": cmd_guide,
-        "lang": cmd_lang, "events": cmd_events, "rooms": cmd_rooms,
+        "lang": cmd_lang, "events": cmd_events, "news": cmd_news, "rooms": cmd_rooms,
         "reset": cmd_reset,
     }
     # A button should open rooms for now even if an earlier command had args.
@@ -711,6 +722,7 @@ def build_application() -> Application:
         .build()
     )
     from accounts_bot import register_accounts
+    from announcements_bot import register as register_announcements
     from assistant_bot import register_assistant
     from documents_bot import register_documents
     from events_bot import register_events
@@ -724,6 +736,7 @@ def build_application() -> Application:
     register_documents(app)
     register_assistant(app)
     register_notifications(app)
+    register_announcements(app)
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CommandHandler("lang", cmd_lang))
@@ -734,7 +747,7 @@ def build_application() -> Application:
     app.add_handler(CallbackQueryHandler(on_lang_chosen, pattern=r"^lang:"))
     app.add_handler(CallbackQueryHandler(on_menu, pattern=MENU_PATTERN))
     app.add_handler(MessageHandler(
-        filters.ChatType.PRIVATE & filters.Text(keyboard_labels("calendar", "rooms", "events", "canteen", "guide", "account")),
+        filters.ChatType.PRIVATE & filters.Text(keyboard_labels("calendar", "rooms", "events", "news", "canteen", "guide", "account")),
         on_keyboard_button,
     ))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_question))
