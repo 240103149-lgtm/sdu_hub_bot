@@ -3,7 +3,7 @@
 Opened by asking the AI assistant, the 📰 button or /start news; /news is a
 hidden alias (not in the menu or /help), like /events.
 
-    /news                      newest posts from sdu.edu.kz and Instagram
+    /news                      newest posts from sdu.edu.kz and the SDU Telegram channels
     /news scholarships         only one topic (any topic key from announcements.TOPICS)
     topic / source buttons     filter the same card in place
     🔔 Notifications           choose topics and switch new-post alerts on/off
@@ -30,7 +30,7 @@ from telegram_bot import render_chunks, reply, retry_keyboard, user_lang
 
 LISTED = 8
 SUMMARY = 160
-ICONS = {"website": "🌐", "telegram": "✈️", "instagram": "📸"}
+ICONS = {"website": "🌐", "telegram": "✈️"}
 
 
 def labels(lang: str) -> dict:
@@ -68,10 +68,6 @@ def render_list(feed: dict, lang: str, topic: str = "all", source: str = "all",
     if feed.get("stale"):
         lines.append(t["stale"])
     states = feed.get("sources", {})
-    if source in ("all", "instagram") and states.get("instagram") == "off":
-        lines.append(t["instagram_off"])
-    elif source in ("all", "instagram") and states.get("instagram") == "error":
-        lines.append(t["instagram_error"])
     if source in ("all", "website") and states.get("website") == "error":
         lines.append(t["website_error"])
     if source in ("all", "telegram") and states.get("telegram") == "error":
@@ -102,12 +98,11 @@ def keyboard(lang: str, topic: str, source: str, data: dict, private: bool) -> I
     rows = [chips[i:i + 3] for i in range(0, len(chips), 3)]
     sources = [InlineKeyboardButton(mark(source == name, t["sources"][name]), callback_data=f"news:v:{topic}:{name}")
                for name in ("all", *announcements.SOURCES)]
-    rows += [sources[:2], sources[2:]]
+    rows.append(sources)
     if private:
         rows.append([InlineKeyboardButton(f"{t['subscribe']} · {subscription_state(data, lang)}", callback_data="news:sub")])
     rows.append([InlineKeyboardButton(t["open_website"], url=announcements.WEBSITE_NEWS[core.normalize_lang(lang)]),
-                 InlineKeyboardButton(t["open_telegram"], url=f"https://t.me/{announcements.DEFAULT_CHANNELS.split(',')[0]}"),
-                 InlineKeyboardButton(t["open_instagram"], url=announcements.INSTAGRAM_PROFILE)])
+                 InlineKeyboardButton(t["open_telegram"], url=f"https://t.me/{announcements.DEFAULT_CHANNELS.split(',')[0]}")])
     return InlineKeyboardMarkup(rows)
 
 

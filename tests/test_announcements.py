@@ -1,12 +1,12 @@
-"""US: view the latest university announcements (website + Instagram),
-filter them by topic and subscribe to alerts about new posts."""
+"""US16: view the latest university announcements (sdu.edu.kz + the official
+Telegram channels), filter them by topic and subscribe to alerts about new posts."""
 import os
 os.environ.setdefault('GEMINI_API_KEY', 'offline-test-key')
 os.environ.setdefault('GEMINI_MODEL', 'offline-test-model')
 os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 os.environ.setdefault('ANNOUNCEMENTS_LIVE', 'off')
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 import time
 import unittest
@@ -23,12 +23,7 @@ import notifications_bot
 import rooms
 from harness import BotHarness
 
-NOW = datetime(2026, 11, 23, 12, 15, tzinfo=rooms.CAMPUS_TZ)
-
-
-def iso(moment):
-    return moment.astimezone(timezone.utc).isoformat()
-
+NOW = datetime(2026, 11, 23, 12, 15, tzinfo=rooms.CAMPUS_TZ)  # 07:15 UTC
 
 WEBSITE_ROWS = [
     {'id': 142489, 'date_gmt': '2026-11-23T05:00:00', 'link': 'https://sdu.edu.kz/en/a-literary-evening/',
@@ -39,28 +34,14 @@ WEBSITE_ROWS = [
     {'id': 1, 'date_gmt': '2026-11-23T05:00:00', 'link': 'https://evil.example/x',
      'title': {'rendered': 'Not from the university'}, 'excerpt': ''},
 ]
-INSTAGRAM = {'data': [
-    {'id': '17890001', 'caption': 'Scholarship applications are open!\nApply until 5 December.',
-     'permalink': 'https://www.instagram.com/p/ABC123/', 'timestamp': '2026-11-23T06:00:00+0000',
-     'media_type': 'IMAGE', 'media_url': 'https://scontent.cdninstagram.com/v/x.jpg'},
-    {'id': '17890002', 'caption': 'Football tournament final today', 'permalink': 'javascript:alert(1)',
-     'timestamp': '2026-11-23T06:00:00+0000', 'media_type': 'IMAGE'},
-]}
-
-
-def feed(instagram='ok'):
-    items = announcements.parse_website(WEBSITE_ROWS)
-    if instagram == 'ok':
-        items += announcements.parse_instagram(INSTAGRAM)
-    items.sort(key=lambda item: (item['published'], item['id']), reverse=True)
-    return {'items': items, 'sources': {'website': 'ok', 'telegram': 'off', 'instagram': instagram}, 'stale': False,
-            'fetched_at': time.time()}
-
 
 TELEGRAM_PAGE = """<html><body><section class="tgme_channel_history">
 <div class="tgme_widget_message_wrap"><div class="tgme_widget_message text_not_supported_wrap js-widget_message" data-post="sdu_university/976">
 <div class="tgme_widget_message_bubble"><div class="tgme_widget_message_text js-message_text" dir="auto"><b>SDU University signed memoranda</b><br/>at the III International Forum of Strategic Partners.<br/><a href="https://sdu.edu.kz/">sdu.edu.kz</a></div>
 <div class="tgme_widget_message_footer"><a class="tgme_widget_message_date" href="https://t.me/sdu_university/976"><time datetime="2026-11-23T06:11:00+00:00" class="time">12:11</time></a></div></div></div></div>
+<div class="tgme_widget_message_wrap"><div class="tgme_widget_message js-widget_message" data-post="sdu_university/977">
+<div class="tgme_widget_message_bubble"><div class="tgme_widget_message_text js-message_text">Scholarship applications are open!<br/>Apply until 5 December.</div>
+<div class="tgme_widget_message_footer"><a class="tgme_widget_message_date"><time datetime="2026-11-23T06:30:00+00:00">12:30</time></a></div></div></div></div>
 <div class="tgme_widget_message_wrap"><div class="tgme_widget_message js-widget_message" data-post="sdu_university/975">
 <div class="tgme_widget_message_bubble"><a class="tgme_widget_message_photo_wrap" href="https://t.me/sdu_university/975"></a>
 <div class="tgme_widget_message_footer"><a class="tgme_widget_message_date"><time datetime="2026-11-22T01:56:00+00:00">06:56</time></a></div></div></div></div>
@@ -68,29 +49,19 @@ TELEGRAM_PAGE = """<html><body><section class="tgme_channel_history">
 <div class="tgme_widget_message_text">Forwarded from elsewhere</div><time datetime="2026-11-22T01:56:00+00:00"></time></div></div>
 </section></body></html>"""
 
+SCHOLARSHIP = 'tg:sdu_university:977'
+
+
+def feed(telegram='ok'):
+    items = announcements.parse_website(WEBSITE_ROWS)
+    if telegram == 'ok':
+        items += announcements.parse_telegram(TELEGRAM_PAGE, 'sdu_university')
+    items.sort(key=lambda item: (item['published'], item['id']), reverse=True)
+    return {'items': items, 'sources': {'website': 'ok', 'telegram': telegram}, 'stale': False,
+            'fetched_at': time.time()}
+
 
 class ParsingTests(unittest.TestCase):
-    def test_public_telegram_channel_preview(self):
-        items = announcements.parse_telegram(TELEGRAM_PAGE, 'sdu_university')
-        self.assertEqual(len(items), 1)  # the photo-only post and another channel's post are left out
-        item = items[0]
-        self.assertEqual(item['id'], 'tg:sdu_university:976')
-        self.assertEqual(item['source'], 'telegram')
-        self.assertEqual(item['title'], 'SDU University signed memoranda')
-        self.assertEqual(item['summary'], 'at the III International Forum of Strategic Partners. sdu.edu.kz')
-        self.assertEqual(item['url'], 'https://t.me/sdu_university/976')
-        self.assertEqual(item['published'], '2026-11-23T06:11:00+00:00')
-        self.assertIn('international', item['topics'])
-        with self.assertRaises(announcements.FeedError):
-            announcements.parse_telegram('<html><body>Channel not found</body></html>', 'sdu_university')
-
-    def test_channel_list_is_configurable_and_validated(self):
-        with patch.dict(os.environ, {'TELEGRAM_CHANNELS': '@sdu_media, bad/name, sdu_university'}):
-            self.assertEqual(announcements.telegram_channels(), ['sdu_media', 'sdu_university'])
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop('TELEGRAM_CHANNELS', None)
-            self.assertEqual(announcements.telegram_channels(), ['sdu_university', 'sdu_media'])
-
     def test_website_posts_are_cleaned_and_unsafe_links_dropped(self):
         items = announcements.parse_website(WEBSITE_ROWS)
         self.assertEqual([item['id'] for item in items], ['web:142489', 'web:142400'])
@@ -107,16 +78,27 @@ class ParsingTests(unittest.TestCase):
             announcements.parse_website([{'unexpected': True}])
         self.assertEqual(announcements.parse_website([]), [])
         with self.assertRaises(announcements.FeedError):
-            announcements.parse_instagram({'error': {'message': 'Invalid OAuth access token'}})
+            announcements.parse_telegram('<html><body>Channel not found</body></html>', 'sdu_university')
 
-    def test_instagram_caption_becomes_title_and_summary(self):
-        items = announcements.parse_instagram(INSTAGRAM)
-        self.assertEqual(len(items), 1)  # the javascript: permalink is never shown
-        self.assertEqual(items[0]['id'], 'ig:17890001')
-        self.assertEqual(items[0]['title'], 'Scholarship applications are open!')
-        self.assertEqual(items[0]['summary'], 'Apply until 5 December.')
-        self.assertEqual(items[0]['topics'], ['scholarships'])
-        self.assertEqual(items[0]['source'], 'instagram')
+    def test_public_telegram_channel_preview(self):
+        items = announcements.parse_telegram(TELEGRAM_PAGE, 'sdu_university')
+        # the photo-only post and another channel's post are left out
+        self.assertEqual([item['id'] for item in items], ['tg:sdu_university:976', SCHOLARSHIP])
+        item = items[0]
+        self.assertEqual(item['source'], 'telegram')
+        self.assertEqual(item['title'], 'SDU University signed memoranda')
+        self.assertEqual(item['summary'], 'at the III International Forum of Strategic Partners. sdu.edu.kz')
+        self.assertEqual(item['url'], 'https://t.me/sdu_university/976')
+        self.assertEqual(item['published'], '2026-11-23T06:11:00+00:00')
+        self.assertIn('international', item['topics'])
+        self.assertEqual(items[1]['topics'], ['scholarships'])
+
+    def test_channel_list_is_configurable_and_validated(self):
+        with patch.dict(os.environ, {'TELEGRAM_CHANNELS': '@sdu_media, bad/name, sdu_university'}):
+            self.assertEqual(announcements.telegram_channels(), ['sdu_media', 'sdu_university'])
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('TELEGRAM_CHANNELS', None)
+            self.assertEqual(announcements.telegram_channels(), ['sdu_university', 'sdu_media'])
 
     def test_topics_in_three_languages(self):
         self.assertEqual(announcements.classify('Футбол турнирі өтті'), ['sports'])
@@ -128,10 +110,11 @@ class ParsingTests(unittest.TestCase):
 
     def test_filter_by_topic_and_source(self):
         items = feed()['items']
-        self.assertEqual([i['id'] for i in announcements.select(items, 'scholarships')],
-                         ['ig:17890001', 'web:142400'])
-        self.assertEqual([i['id'] for i in announcements.select(items, source='instagram')], ['ig:17890001'])
-        self.assertEqual(len(announcements.select(items, 'all', 'all')), 3)
+        self.assertEqual([i['id'] for i in announcements.select(items, 'scholarships')], [SCHOLARSHIP, 'web:142400'])
+        self.assertEqual([i['id'] for i in announcements.select(items, source='telegram')],
+                         [SCHOLARSHIP, 'tg:sdu_university:976'])
+        self.assertEqual(len(announcements.select(items, 'all', 'all')), 4)
+        self.assertEqual(announcements.SOURCES, ('website', 'telegram'))  # no Instagram
 
 
 class AlertSelectionTests(unittest.TestCase):
@@ -140,9 +123,9 @@ class AlertSelectionTests(unittest.TestCase):
         now = NOW.timestamp()
         since = now - 86400
         self.assertEqual([i['id'] for i in announcements.due_for({'announcements_since': since}, items, now)],
-                         ['web:142489', 'ig:17890001'])  # oldest first; the 10.11 post is too old
+                         ['web:142489', 'tg:sdu_university:976', SCHOLARSHIP])  # oldest first; 10.11 is too old
         self.assertEqual([i['id'] for i in announcements.due_for(
-            {'announcements_since': since, 'announcement_topics': ['scholarships']}, items, now)], ['ig:17890001'])
+            {'announcements_since': since, 'announcement_topics': ['scholarships']}, items, now)], [SCHOLARSHIP])
         self.assertEqual(announcements.due_for({'announcements_since': now - 60}, items, now), [])  # no backlog
         many = [{**items[0], 'id': f'web:{n}'} for n in range(10)]
         self.assertEqual(len(announcements.due_for({'announcements_since': since}, many, now)),
@@ -157,37 +140,51 @@ class AlertSelectionTests(unittest.TestCase):
 class FetchTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         announcements._cache.clear()
-        self.env = patch.dict(os.environ, {'ANNOUNCEMENTS_LIVE': 'on', 'INSTAGRAM_ACCESS_TOKEN': '', 'TELEGRAM_CHANNELS': ''})
+        self.env = patch.dict(os.environ, {'ANNOUNCEMENTS_LIVE': 'on', 'TELEGRAM_CHANNELS': ''})
         self.env.start()
 
     def tearDown(self):
         self.env.stop()
         announcements._cache.clear()
 
-    async def test_website_only_until_instagram_has_a_token(self):
+    async def test_each_language_reads_its_own_website_category_plus_telegram(self):
         web = AsyncMock(return_value=announcements.parse_website(WEBSITE_ROWS))
-        ig = AsyncMock(return_value=announcements.parse_instagram(INSTAGRAM))
-        with patch.object(announcements, '_get_website', new=web), patch.object(announcements, '_get_instagram', new=ig):
+        tg = AsyncMock(return_value=announcements.parse_telegram(TELEGRAM_PAGE, 'sdu_university'))
+        with patch.object(announcements, '_get_website', new=web), patch.object(announcements, '_get_telegram', new=tg):
             result = await announcements.fetch_announcements('en')
-            self.assertEqual(result['sources'], {'website': 'ok', 'telegram': 'off', 'instagram': 'off'})
-            ig.assert_not_awaited()
+            self.assertEqual(result['sources'], {'website': 'ok', 'telegram': 'off'})
+            tg.assert_not_awaited()
             announcements._cache.clear()
-            with patch.dict(os.environ, {'INSTAGRAM_ACCESS_TOKEN': 'token'}):
+            with patch.dict(os.environ, {'TELEGRAM_CHANNELS': 'sdu_university'}):
                 result = await announcements.fetch_announcements('kk')
-        self.assertEqual(result['sources'], {'website': 'ok', 'telegram': 'off', 'instagram': 'ok'})
-        self.assertEqual([i['id'] for i in result['items']], ['ig:17890001', 'web:142489', 'web:142400'])
-        self.assertEqual(web.await_args.args[1], 'kk')  # each language reads its own news category
+        self.assertEqual(result['sources'], {'website': 'ok', 'telegram': 'ok'})
+        self.assertEqual([i['id'] for i in result['items']],
+                         [SCHOLARSHIP, 'tg:sdu_university:976', 'web:142489', 'web:142400'])
+        self.assertEqual(web.await_args.args[1], 'kk')
 
     async def test_one_source_failing_still_shows_the_other_and_all_failing_is_an_error(self):
-        with patch.dict(os.environ, {'INSTAGRAM_ACCESS_TOKEN': 'token'}), \
+        with patch.dict(os.environ, {'TELEGRAM_CHANNELS': 'sdu_university'}), \
                 patch.object(announcements, '_get_website', new=AsyncMock(side_effect=httpx.ConnectError('down'))), \
-                patch.object(announcements, '_get_instagram', new=AsyncMock(return_value=announcements.parse_instagram(INSTAGRAM))):
+                patch.object(announcements, '_get_telegram',
+                             new=AsyncMock(return_value=announcements.parse_telegram(TELEGRAM_PAGE, 'sdu_university'))):
             result = await announcements.fetch_announcements('en')
-        self.assertEqual(result['sources'], {'website': 'error', 'telegram': 'off', 'instagram': 'ok'})
+        self.assertEqual(result['sources'], {'website': 'error', 'telegram': 'ok'})
         announcements._cache.clear()
         with patch.object(announcements, '_get_website', new=AsyncMock(side_effect=announcements.FeedError('x'))):
             with self.assertRaises(announcements.FeedError):
                 await announcements.fetch_announcements('en')
+
+    async def test_telegram_channels_are_read_from_their_public_preview(self):
+        page = AsyncMock(return_value=SimpleNamespace(text=TELEGRAM_PAGE, raise_for_status=lambda: None))
+        with patch.dict(os.environ, {'TELEGRAM_CHANNELS': 'sdu_university,sdu_media'}), \
+                patch.object(httpx.AsyncClient, 'get', new=page), \
+                patch.object(announcements, '_get_website', new=AsyncMock(return_value=[])):
+            result = await announcements.fetch_announcements('en')
+        self.assertEqual(result['sources'], {'website': 'ok', 'telegram': 'ok'})
+        # the sdu_media page here names another channel, so only sdu_university posts count
+        self.assertEqual([i['id'] for i in result['items']], [SCHOLARSHIP, 'tg:sdu_university:976'])
+        self.assertEqual({call.args[0] for call in page.await_args_list},
+                         {'https://t.me/s/sdu_university', 'https://t.me/s/sdu_media'})
 
     async def test_cache_then_stale_copy_after_a_failure(self):
         web = AsyncMock(return_value=announcements.parse_website(WEBSITE_ROWS))
@@ -200,17 +197,6 @@ class FetchTests(unittest.IsolatedAsyncioTestCase):
             result = await announcements.fetch_announcements('en')
         self.assertTrue(result['stale'])
         self.assertEqual(len(result['items']), 2)
-
-    async def test_telegram_channels_without_a_token(self):
-        page = AsyncMock(return_value=SimpleNamespace(text=TELEGRAM_PAGE, raise_for_status=lambda: None))
-        with patch.dict(os.environ, {'TELEGRAM_CHANNELS': 'sdu_university,sdu_media'}), \
-                patch.object(httpx.AsyncClient, 'get', new=page), \
-                patch.object(announcements, '_get_website', new=AsyncMock(return_value=[])):
-            result = await announcements.fetch_announcements('en')
-        self.assertEqual(result['sources'], {'website': 'ok', 'telegram': 'ok', 'instagram': 'off'})
-        self.assertEqual([i['id'] for i in result['items']], ['tg:sdu_university:976'])  # sdu_media page names another channel
-        self.assertEqual({call.args[0] for call in page.await_args_list},
-                         {'https://t.me/s/sdu_university', 'https://t.me/s/sdu_media'})
 
     async def test_switched_off(self):
         with patch.dict(os.environ, {'ANNOUNCEMENTS_LIVE': 'off'}):
@@ -232,8 +218,8 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         app.bot.send_message.assert_awaited_once()
         text = app.bot.send_message.await_args.kwargs['text']
         self.assertIn('Scholarship applications are open!', text)
-        self.assertIn('https://www.instagram.com/p/ABC123/', text)
-        self.assertIn('ann:ig:17890001', app.user_data[42]['reminders_sent'])
+        self.assertIn('https://t.me/sdu_university/977', text)
+        self.assertIn('ann:' + SCHOLARSHIP, app.user_data[42]['reminders_sent'])
 
     async def test_switched_off_or_source_down_sends_nothing(self):
         app = self.app({'lang': 'en', 'announcement_notifications': False,
@@ -251,7 +237,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
 class NewsBotTests(BotHarness):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        p = patch.object(announcements, 'fetch_announcements', new=AsyncMock(return_value=feed('off')))
+        p = patch.object(announcements, 'fetch_announcements', new=AsyncMock(return_value=feed()))
         self.patches.append(p)
         self.fetch = p.start()
 
@@ -260,23 +246,32 @@ class NewsBotTests(BotHarness):
         text = self.last_text()
         self.assertIn('University announcements', text)
         self.assertIn('A Literary Evening', text)
-        self.assertIn('Instagram posts are not connected yet', text)
+        self.assertIn('Scholarship applications are open!', text)
+        self.assertNotIn('Instagram', text)
         data = [d for row in self.last_buttons() for _, d in row]
         self.assertIn('news:v:scholarships:all', data)
-        self.assertIn('news:v:all:instagram', data)
+        self.assertIn('news:v:all:telegram', data)
+        self.assertNotIn('news:v:all:instagram', data)
         self.assertIn('news:sub', data)
         sent = self.send.await_count
         await self.tap('news:v:scholarships:all')
         self.assertEqual(self.send.await_count, sent)  # the same card changes
         self.assertIn('Erasmus+', self.last_edit())
+        self.assertIn('Scholarship applications', self.last_edit())
         self.assertNotIn('Literary', self.last_edit())
 
     async def test_topic_argument_and_menu_button(self):
         await self.text('/news scholarships')
         self.assertIn('Erasmus+', self.last_text())
         self.assertNotIn('Literary', self.last_text())
-        await self.tap('menu:news')
+        await self.tap('menu:news')  # from the main menu: a new card, the menu stays
         self.assertIn('Literary', self.last_text())
+
+    async def test_a_failing_source_is_labelled(self):
+        self.fetch.return_value = feed('error')
+        await self.text('/news')
+        self.assertIn('Telegram is temporarily unavailable', self.last_text())
+        self.assertIn('A Literary Evening', self.last_text())
 
     async def test_subscribe_choose_topics_and_unsubscribe(self):
         await self.tap('news:sub')
@@ -316,13 +311,17 @@ class NewsBotTests(BotHarness):
 
 
 class AssistantAndApiTests(unittest.IsolatedAsyncioTestCase):
-    def test_assistant_has_the_announcements_tool(self):
+    def test_assistant_answers_news_questions_itself(self):
         self.assertIn('get_announcements', {tool.name for tool in assistant.TOOLS})
         self.assertTrue(hasattr(assistant_bot.TelegramToolbox, 'tool_get_announcements'))
-        self.assertIn('get_announcements', assistant.SERVICES_RULE)
+        # a news question is answered with the news, not only "see the card"
+        self.assertIn('NEWS IS THE EXCEPTION', assistant.SERVICES_RULE)
+        self.assertIn('не жаңалық', assistant.SERVICES_RULE)
+        self.assertNotIn('Instagram', {tool.name: tool.description for tool in assistant.TOOLS}['get_announcements'])
         facts = announcements.facts(feed(), {'topic': 'scholarships'})
         self.assertEqual(facts['count'], 2)
-        self.assertEqual(facts['announcements'][0]['url'], 'https://www.instagram.com/p/ABC123/')
+        self.assertEqual(facts['announcements'][0]['url'], 'https://t.me/sdu_university/977')
+        self.assertEqual(facts['announcements'][0]['date'], '23.11.2026')  # campus time
 
     async def test_public_api_filters_and_reports_failures(self):
         import main
@@ -330,9 +329,10 @@ class AssistantAndApiTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(announcements, 'fetch_announcements', new=AsyncMock(return_value=feed())) as fetch:
                 body = (await client.get('/api/announcements?lang=ru&topic=scholarships')).json()
                 self.assertEqual(fetch.await_args.args[0], 'ru')
-                self.assertEqual([i['id'] for i in body['items']], ['ig:17890001', 'web:142400'])
-                self.assertEqual(body['sources']['instagram'], 'ok')
+                self.assertEqual([i['id'] for i in body['items']], [SCHOLARSHIP, 'web:142400'])
+                self.assertEqual(body['sources'], {'website': 'ok', 'telegram': 'ok'})
                 self.assertEqual((await client.get('/api/announcements?topic=nope')).status_code, 422)
+                self.assertEqual((await client.get('/api/announcements?source=instagram')).status_code, 422)
             with patch.object(announcements, 'fetch_announcements', new=AsyncMock(side_effect=announcements.FeedError())):
                 self.assertEqual((await client.get('/api/announcements')).status_code, 503)
 

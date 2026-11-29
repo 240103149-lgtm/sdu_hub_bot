@@ -128,14 +128,14 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "get_announcements",
         "The latest official university announcements: news from sdu.edu.kz and posts from the "
-        "official SDU Telegram channels and Instagram, newest first, each with its date, source, topics and link. "
-        "Use it for news, announcements, 'what's new at the university' (жаңалықтар, хабарландыру, "
-        "новости, объявления) and when the student wants alerts about new posts: the card has an "
+        "official SDU Telegram channels (SDU University Official, SDU Media), newest first, each with its date, source, topics and link. "
+        "Use it for news, announcements, 'what's new at the university' (не жаңалық, жаңалықтар, хабарландыру, "
+        "новости, что нового, объявления) and when the student wants alerts about new posts: the card has an "
         "Alerts button where they pick topics. Pass topic or source only when the student names one.",
         _args(topic={"type": "string", "enum": ["academic", "events", "admission", "scholarships", "career",
                                                  "international", "research", "sports", "general"],
                      "description": "Only this topic."},
-              source={"type": "string", "enum": ["website", "telegram", "instagram"], "description": "Only this source."}),
+              source={"type": "string", "enum": ["website", "telegram"], "description": "Only this source."}),
     ),
     Tool(
         "get_registration_guide",
@@ -206,7 +206,7 @@ SERVICES_RULE = """- TOOLS: you can act, not only answer. The student's own data
   (their Moodle deadlines), get_academic_calendar (university dates),
   find_free_rooms (free classrooms; turn "now",
   "tomorrow", "after 2 pm" into a date and HH:MM), get_campus_events,
-  get_announcements (official university news from the website, Telegram and Instagram,
+  get_announcements (official university news from the website and Telegram channels,
   and alerts about new posts), get_my_schedule (their own MySDU timetable), get_reminder_settings,
   get_account_status, get_canteen_menu, get_registration_guide, get_required_documents (enrollment documents and the
   student's own submission), canteen_order_total (the total price of several
@@ -240,6 +240,18 @@ SERVICES_RULE = """- TOOLS: you can act, not only answer. The student's own data
   free), or write one short sentence that introduces the card. If a tool says
   the data could not be loaded, say so briefly. Never invent grades,
   deadlines, rooms or events.
+- NEWS IS THE EXCEPTION to the rule above. For any question about news,
+  announcements or what is new at the university (жаңалық, не жаңалық, қандай
+  жаңалық бар, хабарландыру, новости, что нового, объявления, news), ALWAYS
+  call get_announcements first, even for a two-word question. Then answer like
+  someone who has read the posts: in the answer language, 2-4 short lines, one
+  announcement per line, each with its date (DD.MM) and what happened in your
+  own words (translate posts written in another language), the newest or the
+  most relevant to the question first. If the student asked about one topic
+  (scholarships, sport, admission...), mention only those. Finish with one
+  short line saying that the card below has the links, topic filters and alerts.
+  Do not add a source line: the card links every post. Use only the returned
+  announcements, never older news from the knowledge base.
 - NEVER ask for a password, a verification code or any other credentials in
   the chat: the bot signs the student in through its own secure sign-in.
 - Earlier answers in the conversation may end with notes such as "[shown: ...]".
@@ -255,7 +267,7 @@ SERVICES_RULE = """- TOOLS: you can act, not only answer. The student's own data
   📆 academic calendar dates (registration, add/drop, withdrawal, exams, FX)
   🚪 free classrooms for a chosen time
   🎉 campus events
-  📰 university announcements (website, Telegram, Instagram) by topic, with alerts
+  📰 university announcements (website and Telegram) by topic, with alerts
   📚 the course registration (schedule) guide
   📄 enrollment documents
   🏫 campus services: dormitory, medical center, library, contacts

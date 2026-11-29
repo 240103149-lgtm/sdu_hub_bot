@@ -162,7 +162,7 @@ async def public_events():
 
 @app.get("/api/announcements")
 async def public_announcements(lang: str = "en", topic: str = "all", source: str = "all"):
-    """US: the latest official announcements (sdu.edu.kz + Instagram), filterable by topic."""
+    """US16: the latest official announcements (sdu.edu.kz + Telegram channels), filterable by topic."""
     import announcements
 
     if topic not in ("all", *announcements.TOPICS) or source not in ("all", *announcements.SOURCES):
@@ -172,8 +172,7 @@ async def public_announcements(lang: str = "en", topic: str = "all", source: str
     except announcements.FeedError:
         raise HTTPException(status_code=503, detail="Announcements are temporarily unavailable") from None
     return {"items": announcements.select(feed["items"], topic, source)[:30], "sources": feed["sources"],
-            "stale": feed["stale"], "topics": list(announcements.TOPICS),
-            "instagram_url": announcements.INSTAGRAM_PROFILE}
+            "stale": feed["stale"], "topics": list(announcements.TOPICS)}
 
 
 @app.get("/api/schedule")

@@ -472,12 +472,11 @@
     ],
     "newsLabel": "Прямо от университета.",
     "newsTitle": "Объявления",
-    "newsText": "Свежие посты с sdu.edu.kz, официальных Telegram-каналов и Instagram, по темам.",
+    "newsText": "Свежие посты с sdu.edu.kz и официальных Telegram-каналов, по темам.",
     "newsLoading": "Загружаем объявления…",
     "newsError": "Не удалось загрузить объявления.",
     "newsEmpty": "По этой теме объявлений пока нет.",
     "newsStale": "Показано последнее успешное обновление.",
-    "newsInstagramOff": "Посты из Instagram пока не подключены.",
     "newsSubscribe": "Уведомления в Telegram",
     "newsOpen": "Читать",
     "newsAll": "Все источники",
@@ -496,8 +495,7 @@
     "newsSources": {
       "all": "Все источники",
       "website": "🌐 Сайт",
-      "telegram": "✈️ Telegram",
-      "instagram": "📸 Instagram"
+      "telegram": "✈️ Telegram"
     }
   },
   "login": {
@@ -603,8 +601,6 @@
     "title": "📰 Объявления университета",
     "showing": "Тема: {topic} · Источник: {source}",
     "stale": "Показано последнее успешное обновление. Обновить сейчас не удалось.",
-    "instagram_off": "📸 Посты из Instagram пока не подключены. Официальный аккаунт открывается кнопкой ниже.",
-    "instagram_error": "📸 Instagram временно недоступен.",
     "website_error": "🌐 Сайт университета временно недоступен.",
     "telegram_error": "✈️ Telegram временно недоступен.",
     "empty": "По этому фильтру объявлений пока нет.",
@@ -624,18 +620,16 @@
     "sources": {
       "all": "Все источники",
       "website": "🌐 Сайт",
-      "telegram": "✈️ Telegram",
-      "instagram": "📸 Instagram"
+      "telegram": "✈️ Telegram"
     },
     "subscribe": "🔔 Уведомления",
     "on": "Вкл",
     "off": "Выкл",
     "open_website": "🌐 sdu.edu.kz",
     "open_telegram": "✈️ Telegram",
-    "open_instagram": "📸 Instagram",
     "private": "Открой личный чат с ботом, чтобы настроить уведомления об объявлениях.",
     "sub_title": "🔔 Уведомления об объявлениях",
-    "sub_text": "Я напишу, когда на sdu.edu.kz, в официальных Telegram-каналах или Instagram появится новый пост. Выбери темы ниже; если ничего не выбрано, приходят все темы.",
+    "sub_text": "Я напишу, когда на sdu.edu.kz или в официальных Telegram-каналах SDU появится новый пост. Выбери темы ниже; если ничего не выбрано, приходят все темы.",
     "sub_all": "Темы: все",
     "sub_some": "Темы: {topics}",
     "sub_toggle": "Уведомления о новых постах",
