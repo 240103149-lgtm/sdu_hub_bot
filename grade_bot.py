@@ -152,7 +152,7 @@ async def on_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 async def on_student_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     lang = user_lang(update, context)
     value = (update.message.text or "").strip()
-    if not value or len(value) > 32 or any(ch.isspace() for ch in value):
+    if not core.valid_student_id(value):
         await update.effective_message.reply_text(t("invalid_id", lang))
         return ASK_ID
 

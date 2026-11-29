@@ -199,7 +199,7 @@ class TelegramPortalVerificationTests(BotHarness):
     async def sign_in(self):
         await self.text('/login')
         await self.tap('login:signin')
-        await self.text('123')
+        await self.text('240103149')
         await self.text('test-password')
 
     async def test_code_is_requested_and_no_portal_is_saved_before_proof(self):

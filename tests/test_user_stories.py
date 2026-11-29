@@ -561,15 +561,15 @@ class US7AuthenticationTests(BotHarness):
 
     async def test_success_resets_the_counter_and_other_accounts_are_separate(self):
         FakePortal.password_ok = False
-        await self.sign_in(student_id='111')
-        await self.sign_in(student_id='111')
-        await self.sign_in(student_id='222')
+        await self.sign_in(student_id='240100111')
+        await self.sign_in(student_id='240100111')
+        await self.sign_in(student_id='240100222')
         self.assertIn('Attempts left: 4.', self.edited_texts()[-1])
         FakePortal.password_ok = True
-        await self.sign_in(student_id='111')
+        await self.sign_in(student_id='240100111')
         self.app.user_data[42].pop('portal')
         FakePortal.password_ok = False
-        await self.sign_in(student_id='111')
+        await self.sign_in(student_id='240100111')
         self.assertIn('Attempts left: 4.', self.edited_texts()[-1])
 
     async def test_login_command_opens_the_main_menu(self):
@@ -617,7 +617,7 @@ class US7AuthenticationTests(BotHarness):
             for _ in range(5):
                 await self.text('/deadline')
                 await self.tap('deadline:register')
-                await self.text('moodle-user')
+                await self.text('240103092')
                 await self.text('wrong')
         self.assertEqual(self.edited_texts()[-1],
                          'Account temporarily locked: 5 failed sign-in attempts in a row. Try again in 15 min.')
@@ -626,7 +626,7 @@ class US7AuthenticationTests(BotHarness):
                          ['4', '3', '2', '1'])
         await self.text('/deadline')
         await self.tap('deadline:register')
-        await self.text('MOODLE-USER')  # the same account, whatever the letter case
+        await self.text('240103092')  # the same account: still locked
         self.assertTrue(self.last_text().startswith('Account temporarily locked'))
         self.assertEqual(failing.await_count, 5)
 
@@ -649,13 +649,13 @@ class US7AuthenticationTests(BotHarness):
 
     async def test_change_student_number_after_a_wrong_password(self):
         FakePortal.password_ok = False
-        await self.sign_in(student_id='111')
+        await self.sign_in(student_id='240100111')
         await self.tap('grade:newid')
         self.assertIn('student number', self.last_edit())
         FakePortal.password_ok = True
-        await self.text('222')
+        await self.text('240100222')
         await self.text('right-pass')
-        self.assertEqual(self.app.user_data[42]['portal']['student_id'], '222')
+        self.assertEqual(self.app.user_data[42]['portal']['student_id'], '240100222')
         self.ai.assert_not_awaited()
         await self.tap('grade:newid')  # an old button after the sign-in: harmless
         self.assertEqual(self.answer.call_args.kwargs.get('show_alert'), True)
@@ -667,7 +667,7 @@ class US7AuthenticationTests(BotHarness):
              patch.object(moodle, 'fetch_deadlines', new=AsyncMock(return_value=[])):
             await self.text('/deadline')
             await self.tap('deadline:register')
-            await self.text('moodle-user')
+            await self.text('240103092')
             await self.text('wrong-pass')
             self.assertEqual(self.edited_texts()[-1], retry_text(4, who='username'))
             await self.text('right-pass')
