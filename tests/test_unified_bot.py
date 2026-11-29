@@ -170,9 +170,16 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_new_users_start_in_english_despite_telegram_locale(self):
         self.app.user_data[42].pop('lang', None)
         await self.update('/start')  # Synthetic Telegram user locale is Kazakh.
-        self.assertEqual(self.app.user_data[42]['lang'], 'en')
+        self.assertEqual(self.app.user_data[42]['lang'], 'en')  # until the student picks one
+        # The first /start asks for the language in all three languages.
+        self.assertEqual(self.send.call_args.kwargs['text'], '🌐 Тілді таңдаңыз · Выберите язык · Choose a language')
+        self.assertEqual([b.callback_data for b in self.send.call_args.kwargs['reply_markup'].inline_keyboard[0]],
+                         ['lang:kk', 'lang:ru', 'lang:en'])
+        await self.update(callback='lang:en')
         self.assertIn('Hi, Student!', self.send.call_args.kwargs['text'])
-        self.assertEqual(self.send.call_args.kwargs['reply_markup'].keyboard[0][0].text, '👤 Account')
+        self.assertEqual(self.send.call_args.kwargs['reply_markup'].keyboard[0][0].text, '👤 My studies')
+        await self.update('/start')  # asked only once
+        self.assertIn('Hi, Student!', self.send.call_args.kwargs['text'])
         await self.update(callback='lang:ru')
         await self.update('/start')
         self.assertIn('Привет, Student!', self.send.call_args.kwargs['text'])
@@ -199,7 +206,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             for old in ['/deadline', '/grade', '/documents', '/unlink', '/login']:
                 self.assertNotIn(old, sent['text'])
             keyboard = sent['reply_markup'].keyboard  # under the message field, in a private chat
-            self.assertEqual([len(row) for row in keyboard], [2, 2, 2, 2])
+            self.assertEqual([len(row) for row in keyboard], [2, 2])
             self.assertEqual([b.text for row in keyboard for b in row],
                              [telegram_bot.KEYBOARD_LABELS[lang][a] for a in telegram_bot.KEYBOARD_ACTIONS])
         self.app.user_data[-100]['lang'] = 'en'
@@ -272,7 +279,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('✅', self.edit.call_args.kwargs['text'])
         self.assertEqual(self.send.await_count, sent_before + 1)
         self.assertIn('Просто напиши', self.send.call_args.kwargs['text'])
-        self.assertEqual(self.send.call_args.kwargs['reply_markup'].keyboard[0][0].text, '👤 Аккаунт')
+        self.assertEqual(self.send.call_args.kwargs['reply_markup'].keyboard[0][0].text, '👤 Моя учёба')
         self.assertEqual(self.answer.call_args.kwargs['text'], telegram_bot.text('lang_set', 'ru'))
 
     async def test_typed_lang_command_sends_the_picker(self):
@@ -286,7 +293,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         await self.update(callback='lang:en')
         self.assertIn('Language', self.send.call_args_list[-2].kwargs['text'])  # the confirmation, as a new message
         self.assertIn('Hi, Student!', self.send.call_args.kwargs['text'])
-        self.assertEqual(self.send.call_args.kwargs['reply_markup'].keyboard[0][0].text, '👤 Account')
+        self.assertEqual(self.send.call_args.kwargs['reply_markup'].keyboard[0][0].text, '👤 My studies')
 
     async def test_help_groups_account_controls_and_group_buttons_are_safe(self):
         self.app.user_data[-100]['lang'] = 'kk'
@@ -361,7 +368,32 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.set_commands.assert_awaited_once()  # group chats keep the default menu
         self.ai.assert_awaited_once()  # the question itself was still answered
 
+    async def test_four_sections_explain_what_to_ask_and_offer_shortcuts(self):
+        def buttons():
+            return [b.callback_data for row in self.send.call_args.kwargs['reply_markup'].inline_keyboard for b in row]
+
+        await self.update('👤 Менің оқуым')
+        self.assertIn('Дискретті математикадан қанша алдым?', self.send.call_args.kwargs['text'])
+        self.assertEqual(buttons(), ['menu:grade', 'menu:deadline', 'schedule:home', 'menu:account'])
+        await self.update('🏫 Кампус')
+        self.assertIn('Не жаңалық?', self.send.call_args.kwargs['text'])
+        self.assertEqual(buttons(), ['menu:news', 'menu:events', 'menu:rooms', 'menu:canteen'])
+        await self.update('📋 Процестер')
+        self.assertIn('FX-ке қалай тіркелемін?', self.send.call_args.kwargs['text'])
+        self.assertEqual(buttons(), ['menu:calendar', 'menu:guide', 'menu:documents'])
+        await self.update('🔔 Ескертулер')
+        self.assertEqual(buttons(), ['notify:home', 'news:sub'])
+        self.ai.assert_not_awaited()  # a section tap is not a question for the AI
+        await self.update(callback='menu:account')
+        self.assertIn('Менің аккаунтым', self.send.call_args.kwargs['text'])
+        await self.update(callback='menu:canteen')
+        self.assertIn('Belka Food', self.send.call_args.kwargs['text'])
+        await self.update(callback='menu:calendar')
+        self.assertEqual(self.ai.call_args.args[0], telegram_bot.KEYBOARD_LABELS['kk']['calendar_question'])
+        self.assertEqual(telegram_bot.KEYBOARD_ACTIONS, ('study', 'campus', 'process', 'alerts'))
+
     async def test_keyboard_buttons_open_features_without_the_ai(self):
+        # Labels of the older 8-button keyboard keep working until the chat gets the new one.
         await self.update('🚪 Бос аудиториялар')
         self.assertIn('Бос кабинеттер', self.send.call_args.kwargs['text'])
         await self.update('📊 Бағалар')  # needs the portal: the sign-in conversation starts
@@ -393,7 +425,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         await self.update('Грантқа құжат қалай тапсырамын?')
         self.assertEqual(self.app.user_data[42]['lang'], 'kk')  # later cards and steps are Kazakh too
         self.assertEqual(self.set_commands.call_args.kwargs['scope'].chat_id, 42)
-        self.assertEqual(self.send.call_args.kwargs['reply_markup'].keyboard[0][0].text, '👤 Аккаунт')
+        self.assertEqual(self.send.call_args.kwargs['reply_markup'].keyboard[0][0].text, '👤 Менің оқуым')
         self.assertEqual(self.app.user_data[42]['keyboard'], telegram_bot.keyboard_key('kk'))
         await self.update(callback='menu:events')
         self.assertTrue(any(events_bot.TEXTS['kk']['title'] in c.kwargs['text'] for c in self.send.call_args_list))

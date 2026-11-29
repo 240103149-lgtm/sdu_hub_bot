@@ -599,6 +599,7 @@ async def answer_question(update: Update, context: ContextTypes.DEFAULT_TYPE, qu
         # The student writes in another language now: the buttons, cards and
         # later steps (sign-in, documents) follow it, not only this answer.
         context.user_data["lang"] = lang = answer.lang
+        context.user_data.pop("lang_default", None)  # writing in a language is a choice too
         await set_chat_menu(update, context, lang)
     keyboard = None
     if private and context.user_data.get("keyboard") != keyboard_key(lang):
