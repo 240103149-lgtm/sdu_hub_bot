@@ -46,7 +46,7 @@ class LocaleFileTests(unittest.TestCase):
         kk = json.loads((i18n.LOCALES_DIR / 'kk.json').read_text(encoding='utf-8'))
         self.assertEqual(core.msg('connection', 'kk'), kk['core']['connection'])
         self.assertEqual(telegram_bot.text('lang_set', 'kk'), kk['bot']['lang_set'])
-        self.assertEqual(telegram_bot.home_keyboard('kk').inline_keyboard[0][0].text, kk['home']['deadline'])
+        self.assertEqual(telegram_bot.home_keyboard('kk').inline_keyboard[0][0].text, kk['keyboard']['study'])
         with self.assertRaises(i18n.LocaleError):
             i18n.section('kk', 'no_such_section')
 
