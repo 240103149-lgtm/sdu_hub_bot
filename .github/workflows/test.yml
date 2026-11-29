@@ -17,4 +17,5 @@ jobs:
       - run: python -m unittest discover -s tests
         env:
           CAMPUS_EVENTS_LIVE: 'off'
+          ANNOUNCEMENTS_LIVE: 'off'
       - run: node --check static/app.js
