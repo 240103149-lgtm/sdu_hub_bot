@@ -51,6 +51,18 @@ def times_card(data, lang):
     return text, InlineKeyboardMarkup(keyboard)
 
 
+def account_needed_card(kind, lang):
+    """Right after switching on a reminder whose account is not connected:
+    the sign-in is the next step, not a line at the bottom of the card."""
+    t = labels(lang)
+    moodle = kind == "deadline"
+    return t["enabled_needs_moodle" if moodle else "enabled_needs_portal"], InlineKeyboardMarkup([
+        [InlineKeyboardButton(t["connect_moodle" if moodle else "connect_portal"],
+                              callback_data="notify:link_moodle" if moodle else "notify:link_portal")],
+        [InlineKeyboardButton(t["times_back"], callback_data="notify:home")],
+    ])
+
+
 def settings(data, lang, paused=False):
     """The reminder card. `paused`: nothing will deliver later (see
     notifications.delivery_paused), so the card says so instead of implying
@@ -73,6 +85,11 @@ def settings(data, lang, paused=False):
         keyboard.append([InlineKeyboardButton(t["connect_moodle"], callback_data="notify:link_moodle")])
     text = t["settings"] + "\n\n" + t["timing_short"].format(
         classes=chosen_label(data, "class", lang), deadlines=chosen_label(data, "deadline", lang))
+    # A switched-on reminder without its account would silently never arrive.
+    if notifications.enabled(data, "deadline_notifications") and not data.get("moodle"):
+        text += "\n\n⚠️ " + t["needs_moodle"]
+    if notifications.enabled(data, "class_notifications") and not data.get("portal"):
+        text += "\n\n⚠️ " + t["needs_portal"]
     if paused:
         text += "\n\n⚠️ " + t["service_paused"]
     return text, InlineKeyboardMarkup(keyboard)
@@ -127,6 +144,11 @@ async def on_settings(update, context):
         key = "deadline_notifications" if action == "deadline" else "class_notifications"
         context.user_data[key] = not notifications.enabled(context.user_data, key)
         context.user_data.pop("reminders_blocked", None)
+        account = "moodle" if action == "deadline" else "portal"
+        if context.user_data[key] and not context.user_data.get(account):
+            text, keyboard = account_needed_card(action, lang)
+            await render_card(update, text, keyboard)
+            return
     await cmd_notifications(update, context)
     if action in ("deadline", "class") and notifications.enabled(context.user_data, key):
         await notifications.check_now(context.application, update.effective_user.id)
