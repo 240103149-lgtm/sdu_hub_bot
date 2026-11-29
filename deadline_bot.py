@@ -256,7 +256,7 @@ async def on_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 async def on_username(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     lang = user_lang(update, context)
     value = (update.message.text or "").strip()
-    if not value or len(value) > 64 or any(ch.isspace() for ch in value):
+    if not core.valid_student_id(value):  # the Moodle username is the 9-digit student number
         await update.effective_message.reply_text(t("invalid_user", lang))
         return ASK_USER
 

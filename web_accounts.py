@@ -19,6 +19,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
+import core
 import grade
 import moodle
 import portal_schedule
@@ -109,7 +110,7 @@ def _pending(login) -> dict:
 async def portal_login(body: Credentials, request: Request, response: Response):
     same_origin(request)
     _cipher()  # Fail before sending credentials if sessions cannot be retained.
-    if not body.username.strip().isdigit():
+    if not core.valid_student_id(body.username):
         raise HTTPException(422, detail="invalid_student_id")
     login = grade.PortalLogin()
     try:
@@ -155,6 +156,8 @@ async def portal_code(body: Code, request: Request, response: Response):
 async def moodle_login(body: Credentials, request: Request, response: Response):
     same_origin(request)
     _cipher()
+    if not core.valid_student_id(body.username):  # the Moodle username is the student number
+        raise HTTPException(422, detail="invalid_student_id")
     try:
         session = await moodle.login(body.username.strip(), body.password.get_secret_value())
         write_session(response, request, "moodle", session)

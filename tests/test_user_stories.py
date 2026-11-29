@@ -616,7 +616,7 @@ class US7AuthenticationTests(BotHarness):
             for _ in range(5):
                 await self.text('/deadline')
                 await self.tap('deadline:register')
-                await self.text('moodle-user')
+                await self.text('240103092')
                 await self.text('wrong')
         self.assertEqual(self.edited_texts()[-1],
                          'Account temporarily locked: 5 failed sign-in attempts in a row. Try again in 15 min.')
@@ -625,7 +625,7 @@ class US7AuthenticationTests(BotHarness):
                          ['4', '3', '2', '1'])
         await self.text('/deadline')
         await self.tap('deadline:register')
-        await self.text('MOODLE-USER')  # the same account, whatever the letter case
+        await self.text('240103092')  # the same account: still locked
         self.assertTrue(self.last_text().startswith('Account temporarily locked'))
         self.assertEqual(failing.await_count, 5)
 
@@ -666,7 +666,7 @@ class US7AuthenticationTests(BotHarness):
              patch.object(moodle, 'fetch_deadlines', new=AsyncMock(return_value=[])):
             await self.text('/deadline')
             await self.tap('deadline:register')
-            await self.text('moodle-user')
+            await self.text('240103092')
             await self.text('wrong-pass')
             self.assertEqual(self.edited_texts()[-1], retry_text(4, who='username'))
             await self.text('right-pass')

@@ -586,6 +586,14 @@ def _plain(text: str) -> str:
     return " ".join(re.sub(r"[\W_]+", " ", text).casefold().split())
 
 
+STUDENT_ID = re.compile(r"\d{9}")  # SDU student number, e.g. 240103092: also the Moodle username
+
+
+def valid_student_id(value: str) -> bool:
+    """A 9-digit SDU student number (the MySDU and Moodle login)."""
+    return bool(STUDENT_ID.fullmatch((value or "").strip()))
+
+
 def is_not_found(reply: str) -> bool:
     """True when the model answered with the fallback sentence (in any language),
     also when it wrongly added a source line under it."""

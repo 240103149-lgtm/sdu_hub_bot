@@ -422,7 +422,7 @@ class AssistantBotTests(BotHarness):
         self.assertIn('Moodle (moodle.sdu.edu.kz) account', self.last_text())
         await self.tap('auth:moodle')
         self.assertIn('Moodle', self.last_edit())
-        await self.text('moodle-user')
+        await self.text('240103092')
         due = int(time.time()) + 86400
         items = [moodle.Deadline(course='CSS 206', title='Lab 3', due=due, url='https://moodle.sdu.edu.kz/mod/assign/view.php?id=1')]
         fetch = AsyncMock(return_value=items)
