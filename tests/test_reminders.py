@@ -295,7 +295,7 @@ class ReminderRoutingTests(BotHarness):
         self.assertNotIn('login_flow', self.app.user_data[42])
         self.assertTrue(self.app.user_data[42]['deadline_notifications'])
         self.assertIn('Homework', self.last_text())
-        self.assertTrue(any('12 hours' in text for text in self.sent_texts()))
+        self.assertTrue(any('12 h before a Moodle deadline' in text for text in self.sent_texts()))
         self.assertNotIn('test-password', repr(dict(self.app.user_data[42])))
         self.ai.assert_not_awaited()
         self.delete.assert_awaited()

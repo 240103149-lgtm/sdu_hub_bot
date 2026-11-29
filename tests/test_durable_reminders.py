@@ -176,7 +176,7 @@ class DurableWebhookTests(BotHarness):
         self.cold_start()
         await self.text('/notify')
         self.assertTrue(self.app.user_data[42]['deadline_notifications'])
-        self.assertIn('Deadlines · 12 hours · On', str(self.last_buttons()))
+        self.assertIn('Deadlines · 12 h · On', str(self.last_buttons()))
         self.assertEqual(await self.store.reminder_users(), [42])
         await self.cron()
         await self.text('/notify')

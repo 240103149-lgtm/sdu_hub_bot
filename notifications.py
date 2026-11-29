@@ -43,6 +43,37 @@ _user_locks = weakref.WeakKeyDictionary()
 TICK_BUDGET = 40  # seconds one scheduled check may spend; the rest waits for the next
 
 
+# Lead times the student can choose (several at once). The defaults keep the
+# original reminder keys, so nothing is sent twice after an update.
+CLASS_LEADS = (5, 10, 15, 30, 60)       # minutes before a class
+DEADLINE_LEADS = (1, 3, 6, 12, 24, 48)  # hours before a Moodle deadline
+DEFAULT_LEADS = {"class": (15,), "deadline": (12,)}
+STALE_SCHEDULE = 7 * 86400   # during an outage the last timetable is used this long
+OUTAGE_NOTICE = 10 * 60      # a portal outage is announced once it lasts this long
+WATCH_FOR = 86400            # "tell me when MySDU works again" expires after a day
+
+
+def leads(data, kind: str) -> list[int]:
+    """The student's chosen lead times for "class" (minutes) or "deadline" (hours)."""
+    allowed = CLASS_LEADS if kind == "class" else DEADLINE_LEADS
+    chosen = sorted({int(v) for v in data.get(f"{kind}_leads") or [] if str(v).isdigit() and int(v) in allowed})
+    return chosen or list(DEFAULT_LEADS[kind])
+
+
+def due_lead(remaining: float, chosen: list[int], unit: int) -> tuple[int | None, list[int]]:
+    """The lead time whose reminder is due now, and the larger ones already
+    passed (they are marked as sent, so enabling late sends one message)."""
+    due = [lead for lead in chosen if 0 < remaining <= lead * unit]
+    if not due:
+        return None, []
+    return min(due), [lead for lead in due if lead != min(due)]
+
+
+def watch_portal(data) -> None:
+    """MySDU failed during a student's request: tell them when it works again."""
+    data["portal_watch"] = int(time.time())
+
+
 def enabled(data, key):
     """Account linking alone does not subscribe a student to notifications."""
     return bool(data.get(key, False))
@@ -102,7 +133,20 @@ async def personal_classes(data):
     return items
 
 
-def upcoming_personal(items, now):
+def stale_classes(data, portal) -> list:
+    """The last timetable of this same session, for reminders during an outage."""
+    signature = hashlib.sha256(repr((portal.get("student_id"), sorted((portal.get("cookies") or {}).items()))).encode()).hexdigest()
+    cache = data.get("personal_schedule_cache", {})
+    if cache.get("session") == signature and 0 <= time.time() - cache.get("fetched", 0) < STALE_SCHEDULE:
+        return cache["items"]
+    return []
+
+
+def _lead_key(base: str, lead: int, kind: str) -> str:
+    return base if lead in DEFAULT_LEADS[kind] else f"{base}:{lead}"
+
+
+def upcoming_personal(items, now, chosen=(15,)):
     if not student_schedule.active(now.date()):
         return []
     result = []
@@ -111,10 +155,12 @@ def upcoming_personal(items, now):
             continue
         hour, minute = map(int, item["start"].split(":"))
         moment = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if 0 < (moment - now).total_seconds() <= 900:
+        lead, passed = due_lead((moment - now).total_seconds(), list(chosen), 60)
+        if lead is not None:
             identity = f"{item['course']}|{item.get('section', '')}|{moment.isoformat()}"
-            result.append({**item, "key": "class:portal:" + hashlib.sha256(identity.encode()).hexdigest(),
-                           "at": int(moment.timestamp())})
+            base = "class:portal:" + hashlib.sha256(identity.encode()).hexdigest()
+            result.append({**item, "key": _lead_key(base, lead, "class"), "at": int(moment.timestamp()),
+                           "skip": [_lead_key(base, other, "class") for other in passed]})
     return result
 
 
@@ -143,23 +189,53 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
         if sent[key] < stamp - 86400:
             del sent[key]
     messages = []
+    skipped = {}  # larger lead times already passed: remembered as sent, not sent
     portal = data.get("portal")
+    portal_ok = None  # True: MySDU answered; False: it failed (an outage)
     if enabled(data, "class_notifications") and portal:
+        raw = []
         try:
-            items = upcoming_personal(await personal_classes(data), now)
-            for item in (items if enabled(data, "class_notifications") else []):
-                messages.append((item["key"], item["at"], labels["class_message"].format(
-                    course=item["title"], time=item["start"], room=item["room"] or labels["tbc"]), item["key"]))
+            raw = await personal_classes(data)
+            portal_ok = True
         except grade.PortalError as exc:
             if exc.key in ("session_expired", "two_factor_required") and data.get("portal") == portal:
-                data.pop("portal", None)
+                after_outage = data.pop("portal_down_notified", None)
+                data.pop("portal_down_since", None)
+                data.pop("portal")
                 data.pop("personal_schedule_cache", None)
-                text = labels["portal_two_factor_required"] if exc.key == "two_factor_required" else labels["portal_expired"]
+                text = (labels["portal_two_factor_required"] if exc.key == "two_factor_required"
+                        else labels["portal_back_relink"] if after_outage else labels["portal_expired"])
                 messages.append(("portal:expired", stamp, text, "portal:expired:" + _session_tag(portal)))
-            else:
-                log.warning("Class reminders skipped: MySDU unavailable")
+            elif exc.key not in ("session_expired", "two_factor_required"):
+                portal_ok = False
+                raw = stale_classes(data, portal)  # reminders keep coming from the last timetable
+                log.warning("MySDU unavailable; class reminders use the saved timetable")
         except (rooms.ScheduleError, OSError, ValueError):
             log.warning("Class reminders skipped: timetable unavailable")
+        try:
+            for item in upcoming_personal(raw, now, leads(data, "class")):
+                messages.append((item["key"], item["at"], labels["class_message"].format(
+                    course=item["title"], time=item["start"], room=item["room"] or labels["tbc"]), item["key"]))
+                skipped.update({key: item["at"] for key in item["skip"]})
+        except (rooms.ScheduleError, OSError, ValueError, KeyError):
+            log.warning("Class reminders skipped: timetable unavailable")
+    if portal_ok is False:
+        since = data.setdefault("portal_down_since", stamp)
+        if stamp - since >= OUTAGE_NOTICE and not data.get("portal_down_notified"):
+            data["portal_down_notified"] = stamp
+            messages.append((f"portal:down:{since}", stamp, labels["portal_down"], f"portal:down:{since}"))
+    elif portal_ok:
+        since = data.pop("portal_down_since", None)
+        if data.pop("portal_down_notified", None):
+            data.pop("portal_watch", None)
+            messages.append((f"portal:back:{since}", stamp, labels["portal_back"], f"portal:back:{since}"))
+    watch = data.get("portal_watch")
+    if watch and portal_ok is not False:
+        if stamp - int(watch) > WATCH_FOR:
+            data.pop("portal_watch", None)
+        elif portal_ok or await grade.portal_up():
+            data.pop("portal_watch", None)
+            messages.append((f"portal:watch:{watch}", stamp, labels["portal_back_retry"], f"portal:watch:{watch}"))
     session = data.get("moodle")
     if enabled(data, "deadline_notifications") and session:
         try:
@@ -167,15 +243,18 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
                 items = await moodle.fetch_deadlines(session, upcoming_only=True)
             if data.get("moodle") != session or not enabled(data, "deadline_notifications"):
                 items = []
+            chosen = leads(data, "deadline")
             for item in items:
                 remaining = item.due - stamp
-                if 0 < remaining <= 12 * 3600 and item.kind.lower() in ("", "due", "close"):
+                lead, passed = due_lead(remaining, chosen, 3600)
+                if lead is not None and item.kind.lower() in ("", "due", "close"):
                     due = datetime.fromtimestamp(item.due, rooms.CAMPUS_TZ)
                     hours, minutes = divmod(max(1, remaining // 60), 60)
-                    key = deadline_key(item)
+                    key = _lead_key(deadline_key(item), lead, "deadline")
                     messages.append((key, item.due, labels["deadline_message"].format(
                         course=item.course, title=item.title, due=f"{due:%d.%m.%Y %H:%M}",
                         hours=hours, minutes=minutes), key))
+                    skipped.update({_lead_key(deadline_key(item), other, "deadline"): item.due for other in passed})
         except moodle.MoodleError as exc:
             if exc.key == "session_expired" and data.get("moodle") == session:
                 data.pop("moodle", None)
@@ -199,6 +278,8 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
                     summary=summary, url=item["url"]).replace("\n\n\n", "\n\n").strip(), key))
         except announcements.FeedError:
             log.warning("Announcement alerts skipped: no source available")
+    for key, event_time in skipped.items():
+        sent.setdefault(key, event_time)
     store = bot_store.current()
     for key, event_time, text, claim in messages:
         if key.startswith("class:") and (not enabled(data, "class_notifications") or data.get("portal") != portal):
@@ -284,6 +365,13 @@ def _merge(latest: dict, before: dict, after: dict) -> bool:
         for key in pruned:
             sent.pop(key, None)
         changed = True
+    for key in ("portal_down_since", "portal_down_notified", "portal_watch"):
+        if after.get(key) != before.get(key) and latest.get(key) == before.get(key):
+            if key in after:
+                latest[key] = after[key]
+            else:
+                latest.pop(key, None)
+            changed = True
     if after.get("reminders_blocked") and not latest.get("reminders_blocked"):
         latest["reminders_blocked"] = True
         changed = True

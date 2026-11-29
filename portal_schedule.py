@@ -195,8 +195,10 @@ async def fetch_schedule(cookies: dict, transport=None) -> list[dict]:
             soup = grade._soup(response.text)
             if not _same_portal(str(response.url)):
                 raise grade.PortalError("unexpected_page")
-            if response.status_code in (401, 403) or grade._find_login_form(soup) or response.text.startswith("#!"):
+            if response.text.startswith("#!"):  # the portal itself says "signed out"
                 raise grade.PortalError("session_expired")
+            if response.status_code in (401, 403) or grade._find_login_form(soup):
+                raise await grade.confirm_expired(transport)  # or an outage
             if response.status_code >= 400:
                 raise grade.PortalError("unavailable")
             if grade._find_code_form(soup) is not None:
