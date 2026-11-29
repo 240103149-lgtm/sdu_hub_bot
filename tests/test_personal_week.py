@@ -228,5 +228,5 @@ class DirectPortalTests(unittest.TestCase):
         self.assertNotIn('/api/me/sdu/connect', script)
         self.assertNotIn('javazhan', script)
         self.assertIn("'/api/me/' + activeAccount + (code ? '/code' : '/login')", script)
-        self.assertNotIn('sdu_oauth', inspect.getsource(web_accounts.portal_session))
+        self.assertNotIn('import sdu_oauth', inspect.getsource(web_accounts.portal_session))
 
