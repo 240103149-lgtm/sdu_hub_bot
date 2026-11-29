@@ -294,7 +294,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         body = self.send.call_args.kwargs['text']
         for name in ['start', 'account', 'notify', 'lang', 'help']:
             self.assertIn('/' + name + ' —', body)
-        for old in ['/reset', '/unlink', '/grade', '/deadline']:
+        for old in ['/reset', '/unlink', '/grade', '/deadline', '/news']:
             self.assertNotIn(old, body)
         keyboard = self.send.call_args.kwargs['reply_markup'].inline_keyboard
         self.assertEqual(keyboard[-1][0].callback_data, 'menu:reset')
