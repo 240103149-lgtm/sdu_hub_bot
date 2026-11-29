@@ -203,9 +203,29 @@ class ReminderRoutingTests(BotHarness):
         await self.tap('schedule:toggle:' + GROUP['id'])
         self.assertNotIn('schedule_groups', self.app.user_data[42])
 
+    async def test_switching_on_without_the_account_asks_to_sign_in(self):
+        await self.text('/notify')
+        await self.tap('notify:deadline')  # Moodle is not connected
+        self.assertTrue(self.app.user_data[42]['deadline_notifications'])  # the choice is kept
+        self.assertIn('sign in to Moodle once', self.last_edit())
+        markup = self.edit.call_args.kwargs['reply_markup']
+        self.assertEqual([b.callback_data for row in markup.inline_keyboard for b in row],
+                         ['notify:link_moodle', 'notify:home'])
+        await self.tap('notify:home')
+        self.assertIn('Moodle is not connected, so none will arrive yet', self.last_edit())
+        await self.tap('notify:class')
+        self.assertIn('sign in to MySDU once', self.last_edit())
+        await self.tap('notify:deadline')  # switching off needs no account
+        self.assertFalse(self.app.user_data[42]['deadline_notifications'])
+        self.assertIn('Reminders', self.last_edit())
+
     async def test_buttons_edit_existing_card_without_confirmation_messages(self):
+        self.app.user_data[42]['portal'] = PORTAL
         await self.text('/notify')
         sent = self.send.await_count
+        fetch = patch.object(portal_schedule, 'fetch_schedule', new=AsyncMock(return_value=[]))
+        fetch.start()
+        self.addCleanup(fetch.stop)
         await self.tap('notify:class')
         self.assertEqual(self.send.await_count, sent)
         self.assertTrue(self.app.user_data[42]['class_notifications'])
