@@ -214,7 +214,7 @@ def account_button(callback):
 
 
 def register_accounts(app):
-    from notifications_bot import cmd_notifications, cmd_schedule, on_settings, on_schedule
+    from notifications_bot import SETTINGS_PATTERN, cmd_notifications, cmd_schedule, on_settings, on_schedule
     from events_bot import cmd_events
     from rooms_bot import cmd_rooms
 
@@ -273,7 +273,7 @@ def register_accounts(app):
             CallbackQueryHandler(leave(bot.on_lang_chosen), pattern=r"^lang:"),
             MessageHandler(tapped(*bot.KEYBOARD_ACTIONS, "calendar", "rooms", "events", "news", "canteen", "guide", "account"),
                            leave(bot.on_keyboard_button)),
-            CallbackQueryHandler(leave(on_settings), pattern=r"^notify:(home|deadline|class)$"),
+            CallbackQueryHandler(leave(on_settings), pattern=SETTINGS_PATTERN),
             CallbackQueryHandler(leave(on_schedule), pattern=r"^schedule:(home|toggle:[a-f0-9]{16}|page:\d+)$"),
             CallbackQueryHandler(leave(account_button(grade.cmd_unlink)), pattern=r"^account:unlink$"),
             CallbackQueryHandler(leave(account_button(deadline.cmd_unlink_moodle)), pattern=r"^account:unlink_moodle$"),

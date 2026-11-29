@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
@@ -392,6 +393,36 @@ def parse_transcript(soup: BeautifulSoup) -> list[Semester]:
     return [s for s in semesters if s.courses]
 
 
+_probe: dict = {}
+PROBE_TTL = 60  # one anonymous check per minute is enough for every student
+
+
+async def portal_up(transport: httpx.AsyncBaseTransport | None = None) -> bool:
+    """True if MySDU answers and shows its sign-in page to an anonymous visitor.
+
+    Used to tell an outage from an expired session (a broken portal can also
+    answer with 401/403 or a sign-in page), and to tell students that the
+    portal works again after an outage.
+    """
+    now = time.monotonic()
+    if transport is None and _probe and now - _probe["at"] < PROBE_TTL:
+        return _probe["up"]
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT, headers=HEADERS, transport=transport) as client:
+            response = await _portal_request(client, "GET", PORTAL_BASE + "/")
+        up = response.status_code < 400 and _find_login_form(_soup(response.text)) is not None
+    except PortalError:
+        up = False
+    if transport is None:
+        _probe.update(at=now, up=up)
+    return up
+
+
+async def confirm_expired(transport: httpx.AsyncBaseTransport | None = None) -> PortalError:
+    """A saved session looked signed out: expired only if the portal itself works."""
+    return PortalError("session_expired" if await portal_up(transport) else "unavailable")
+
+
 async def fetch_transcript(
     cookies: dict[str, str], transport: httpx.AsyncBaseTransport | None = None
 ) -> list[Semester]:
@@ -400,7 +431,12 @@ async def fetch_transcript(
         cookies=cookies, follow_redirects=True, timeout=TIMEOUT, headers=HEADERS, transport=transport
     ) as client:
         response = await _portal_request(client, "GET", GRADES_URL)
-    return _checked_transcript(response)
+    try:
+        return _checked_transcript(response)
+    except PortalError as exc:
+        if exc.key == "session_expired":
+            raise await confirm_expired(transport) from None
+        raise
 
 
 def _checked_transcript(response: httpx.Response) -> list[Semester]:

@@ -207,6 +207,11 @@ async def on_password(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
                 await status.edit_text(text, reply_markup=_change_id_keyboard(lang))
                 return ASK_PASSWORD
             await status.edit_text(login_guard.locked_text(lang, login_guard.LOCK_SECONDS))
+        elif exc.key == "unavailable":
+            import notifications
+
+            notifications.watch_portal(context.user_data)
+            await status.edit_text(_error_text(exc, lang) + "\n" + i18n.section(lang, "notifications")["portal_watch_note"])
         else:
             await status.edit_text(_error_text(exc, lang))
         login_guard.note_failed_signin(context.user_data)
@@ -479,11 +484,18 @@ def _keyboard(index: int, total: int, lang: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def _records_error(exc: PortalError, lang: str) -> tuple[str, InlineKeyboardMarkup | None]:
+def _records_error(exc: PortalError, lang: str, data: dict | None = None) -> tuple[str, InlineKeyboardMarkup | None]:
     """A temporary failure gets the US5 message and Retry; it is never shown
-    as an empty transcript."""
+    as an empty transcript. During an outage the bot also promises to say
+    when MySDU works again (notifications.watch_portal)."""
     if exc.key == "unavailable":
-        return t("records_unavailable", lang), retry_keyboard("gr:retry", lang)
+        text = t("records_unavailable", lang)
+        if data is not None:
+            import notifications
+
+            notifications.watch_portal(data)
+            text += "\n" + i18n.section(core.normalize_lang(lang), "notifications")["portal_watch_note"]
+        return text, retry_keyboard("gr:retry", lang)
     return _error_text(exc, lang), None
 
 
@@ -497,7 +509,7 @@ async def _show_grades(update: Update, context: ContextTypes.DEFAULT_TYPE, lang:
         if exc.key in ("session_expired", "two_factor_required"):
             context.user_data.pop("portal", None)
             _CACHE.pop(update.effective_user.id, None)
-        text, retry = _records_error(exc, lang)
+        text, retry = _records_error(exc, lang, context.user_data)
         await update.effective_message.reply_text(text, reply_markup=retry)
         return
     except Exception as exc:  # noqa: BLE001
@@ -541,7 +553,7 @@ async def on_grade_nav(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         if exc.key in ("session_expired", "two_factor_required"):
             context.user_data.pop("portal", None)
             _CACHE.pop(update.effective_user.id, None)
-        text, retry = _records_error(exc, lang)
+        text, retry = _records_error(exc, lang, context.user_data)
         await query.edit_message_text(text, reply_markup=retry)
         return
     except Exception as exc:  # noqa: BLE001
