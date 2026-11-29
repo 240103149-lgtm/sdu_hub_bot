@@ -5,6 +5,8 @@ os.environ.setdefault('GEMINI_MODEL', 'offline-test-model')
 os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 
 import asyncio
+import inspect
+from pathlib import Path
 from datetime import datetime
 import json
 import time
@@ -217,3 +219,14 @@ class PersonalWeekApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('id="more-sections"', page)
         self.assertIn('id="week-accounts"', page)
         self.assertIn('id="account-form"', page)
+
+
+class DirectPortalTests(unittest.TestCase):
+    def test_mini_app_connects_mysdu_directly_not_through_a_provider(self):
+        import web_accounts
+        script = (Path(__file__).resolve().parent.parent / 'static' / 'app.js').read_text(encoding='utf-8')
+        self.assertNotIn('/api/me/sdu/connect', script)
+        self.assertNotIn('javazhan', script)
+        self.assertIn("'/api/me/' + activeAccount + (code ? '/code' : '/login')", script)
+        self.assertNotIn('import sdu_oauth', inspect.getsource(web_accounts.portal_session))
+
