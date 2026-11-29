@@ -95,8 +95,11 @@ class StoreTests(unittest.IsolatedAsyncioTestCase):
         data = {'lang': 'kk', 'portal': PORTAL, 'class_notifications': True, 'history': [{'role': 'user', 'text': 'сәлем'}]}
         await store.save_user(42, data)
         sealed = redis.values['sduhub:bot:user:42']
-        self.assertNotIn('one', sealed)  # the portal cookie is not readable in Redis
-        self.assertNotIn('kk', sealed)
+        # A Fernet token is URL-safe base64 only, so no JSON field, cookie or text is readable.
+        # (Short words such as 'kk' can appear in random base64 by chance; quotes cannot.)
+        self.assertRegex(sealed, r'^[A-Za-z0-9_=-]+$')
+        for plain in ('"lang"', '"cookies"', '"sid": "one"', 'сәлем'):
+            self.assertNotIn(plain, sealed)
         self.assertEqual(await store.load_user(42), data)
         self.assertEqual(await store.reminder_users(), [42])
         self.assertIsNone(await store.load_user(43))
