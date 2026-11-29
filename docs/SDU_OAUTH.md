@@ -9,7 +9,12 @@ The existing Telegram portal client remains independent.
 Production callback:
 `https://sdu-hub-bot.vercel.app/api/me/sdu/callback`
 
-Registered public client: `l_rLszJkrkLdXdz7m_TTrw`.
+Registered public client: `s6zGLjeosWFiBMT8dd71ig`.
+(Re-registered on 29.11.2026: after a provider update the previous client
+`l_rLszJkrkLdXdz7m_TTrw` was no longer accepted, and /oauth/authorize showed the
+provider's integration guide instead of the sign-in page. If that happens
+again, register once more with the same redirect URI and scope, update
+`client_id` here, and check that Vercel has no stale `SDU_OAUTH_CLIENT_ID`.)
 Registered/requested scopes: `profile:read schedule:read` only.
 The public client ID and exact redirect URI are in `sdu_oauth_client.json`.
 There is no client secret. Registration is not repeated during login.
