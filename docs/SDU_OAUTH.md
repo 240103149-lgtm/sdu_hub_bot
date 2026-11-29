@@ -1,3 +1,10 @@
+> **29.11.2026: not used any more.** The website/mini app connects MySDU
+> directly at my.sdu.edu.kz (student number → password → e-mail code), the
+> same sign-in as the Telegram bot (`/api/me/mysdu/login`, `/api/me/mysdu/code`).
+> The third-party SDU Platform provider is no longer offered or read for data;
+> `/api/me/disconnect` still revokes a token from an older connection. The
+> description below is kept for reference.
+
 # SDU Platform connection
 
 SDU Platform is the provider at https://api-sdu.javazhan.tech; it is not the

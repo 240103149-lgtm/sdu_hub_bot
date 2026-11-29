@@ -533,18 +533,8 @@
     $('close-account').setAttribute('aria-label', t('dismiss'));
   }
   async function openAccount(account) {
-    if (account === 'mysdu') {
-      oauthNotice = null;
-      try {
-        const response = await fetch('/api/me/sdu/connect', { method: 'POST', credentials: 'same-origin', headers: { 'X-SDU-Hub': '1' } });
-        const data = await response.json();
-        if (!response.ok) throw new Error(t(data.detail === 'oauth_storage_not_configured' ? 'oauthStorageRequired' : data.detail === 'accounts_not_configured' ? 'accountNotConfigured' : 'accountUnavailable'));
-        const target = new URL(data.authorization_url);
-        if (target.origin !== 'https://api-sdu.javazhan.tech') throw new Error(t('accountUnavailable'));
-        window.location.assign(target.href);
-      } catch (error) { $('week-status').textContent = error.message || t('accountUnavailable'); $('week-status').classList.add('source-error'); }
-      return;
-    }
+    // MySDU connects directly at my.sdu.edu.kz (student number, password, e-mail code),
+    // the same sign-in as the Telegram bot; no third-party provider is involved.
     activeAccount = account; authPhase = 'credentials'; $('account-form').reset(); $('account-error').textContent = '';
     renderAccountDialog(); $('account-dialog').showModal(); $('account-username').focus();
   }

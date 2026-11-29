@@ -234,9 +234,11 @@ def teaching_day(day: date) -> bool:
 
 
 async def portal_session(request):
-    import sdu_oauth
-    linked = await sdu_oauth.session(request)
-    return linked or read_session(request, 'mysdu')
+    """The student's own MySDU session from the direct my.sdu.edu.kz sign-in.
+
+    Connections through the third-party SDU Platform provider (sdu_oauth) are
+    no longer used for data; /api/me/disconnect still revokes an old one."""
+    return read_session(request, 'mysdu')
 
 
 async def portal_classes(session):
