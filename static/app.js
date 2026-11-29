@@ -367,7 +367,7 @@
   /* --- announcements: sdu.edu.kz + Instagram, by topic --- */
   let newsFeed = null, newsLang = null, newsBusy = false, newsError = false, newsTopic = 'all', newsSource = 'all';
   const NEWS_TOPICS = ['all', 'academic', 'events', 'admission', 'scholarships', 'career', 'international', 'research', 'sports', 'general'];
-  const safeNewsURL = (url) => /^https:\/\/(sdu\.edu\.kz|(www\.)?instagram\.com)\/[^\s"<>]*$/.test(url || '');
+  const safeNewsURL = (url) => /^https:\/\/(sdu\.edu\.kz|t\.me|(www\.)?instagram\.com)\/[^\s"<>]*$/.test(url || '');
   function renderNews() {
     const topics = t('newsTopics') || {}, sources = t('newsSources') || {};
     const topicBox = $('news-topics'); topicBox.replaceChildren();
@@ -378,7 +378,7 @@
       topicBox.append(b);
     });
     const sourceBox = $('news-sources'); sourceBox.replaceChildren();
-    ['all', 'website', 'instagram'].forEach(name => {
+    ['all', 'website', 'telegram', 'instagram'].forEach(name => {
       const b = el('button', '', sources[name] || name); b.type = 'button';
       b.setAttribute('aria-pressed', String(newsSource === name));
       b.addEventListener('click', () => { newsSource = name; renderNews(); });
@@ -399,7 +399,7 @@
     rows.slice(0, 20).forEach(item => {
       const card = el('article', 'news-card');
       const when = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Almaty', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(item.published));
-      card.append(el('p', 'news-meta', `${item.source === 'instagram' ? '📸' : '🌐'} ${sources[item.source] ? sources[item.source].replace(/^\S+\s/, '') : item.source} · ${when}`));
+      card.append(el('p', 'news-meta', `${({ website: '🌐', telegram: '✈️', instagram: '📸' })[item.source] || '📰'} ${sources[item.source] ? sources[item.source].replace(/^\S+\s/, '') : item.source} · ${when}`));
       card.append(el('h3', '', item.title));
       if (item.summary) card.append(el('p', '', item.summary.length > 220 ? item.summary.slice(0, 219) + '…' : item.summary));
       const tags = el('div', 'news-tags'); item.topics.forEach(name => tags.append(el('span', '', topics[name] || name))); card.append(tags);

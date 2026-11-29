@@ -1,4 +1,7 @@
-"""/news - the latest university announcements, by topic, with subscriptions.
+"""Announcements card - the latest university news, by topic, with subscriptions.
+
+Opened by asking the AI assistant, the 📰 button or /start news; /news is a
+hidden alias (not in the menu or /help), like /events.
 
     /news                      newest posts from sdu.edu.kz and Instagram
     /news scholarships         only one topic (any topic key from announcements.TOPICS)
@@ -27,6 +30,7 @@ from telegram_bot import render_chunks, reply, retry_keyboard, user_lang
 
 LISTED = 8
 SUMMARY = 160
+ICONS = {"website": "🌐", "telegram": "✈️", "instagram": "📸"}
 
 
 def labels(lang: str) -> dict:
@@ -70,11 +74,13 @@ def render_list(feed: dict, lang: str, topic: str = "all", source: str = "all",
         lines.append(t["instagram_error"])
     if source in ("all", "website") and states.get("website") == "error":
         lines.append(t["website_error"])
+    if source in ("all", "telegram") and states.get("telegram") == "error":
+        lines.append(t["telegram_error"])
     rows = announcements.select(feed.get("items", []), topic, source)
     if not rows:
         lines += ["", t["empty"]]
     for item in rows[:LISTED]:
-        icon = "🌐" if item["source"] == "website" else "📸"
+        icon = ICONS.get(item["source"], "📰")
         tags = " · ".join(t["topics"][name] for name in item["topics"] if name in t["topics"])
         summary = item.get("summary") or ""
         if len(summary) > SUMMARY:
@@ -94,11 +100,13 @@ def keyboard(lang: str, topic: str, source: str, data: dict, private: bool) -> I
     chips = [InlineKeyboardButton(mark(topic == name, t["topics"][name]), callback_data=f"news:v:{name}:{source}")
              for name in ("all", *announcements.TOPICS)]
     rows = [chips[i:i + 3] for i in range(0, len(chips), 3)]
-    rows.append([InlineKeyboardButton(mark(source == name, t["sources"][name]), callback_data=f"news:v:{topic}:{name}")
-                 for name in ("all", *announcements.SOURCES)])
+    sources = [InlineKeyboardButton(mark(source == name, t["sources"][name]), callback_data=f"news:v:{topic}:{name}")
+               for name in ("all", *announcements.SOURCES)]
+    rows += [sources[:2], sources[2:]]
     if private:
         rows.append([InlineKeyboardButton(f"{t['subscribe']} · {subscription_state(data, lang)}", callback_data="news:sub")])
     rows.append([InlineKeyboardButton(t["open_website"], url=announcements.WEBSITE_NEWS[core.normalize_lang(lang)]),
+                 InlineKeyboardButton(t["open_telegram"], url=f"https://t.me/{announcements.DEFAULT_CHANNELS.split(',')[0]}"),
                  InlineKeyboardButton(t["open_instagram"], url=announcements.INSTAGRAM_PROFILE)])
     return InlineKeyboardMarkup(rows)
 

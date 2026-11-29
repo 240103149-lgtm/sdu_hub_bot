@@ -128,14 +128,14 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "get_announcements",
         "The latest official university announcements: news from sdu.edu.kz and posts from the "
-        "university's official Instagram, newest first, each with its date, source, topics and link. "
+        "official SDU Telegram channels and Instagram, newest first, each with its date, source, topics and link. "
         "Use it for news, announcements, 'what's new at the university' (жаңалықтар, хабарландыру, "
         "новости, объявления) and when the student wants alerts about new posts: the card has an "
         "Alerts button where they pick topics. Pass topic or source only when the student names one.",
         _args(topic={"type": "string", "enum": ["academic", "events", "admission", "scholarships", "career",
                                                  "international", "research", "sports", "general"],
                      "description": "Only this topic."},
-              source={"type": "string", "enum": ["website", "instagram"], "description": "Only this source."}),
+              source={"type": "string", "enum": ["website", "telegram", "instagram"], "description": "Only this source."}),
     ),
     Tool(
         "get_registration_guide",
@@ -206,7 +206,7 @@ SERVICES_RULE = """- TOOLS: you can act, not only answer. The student's own data
   (their Moodle deadlines), get_academic_calendar (university dates),
   find_free_rooms (free classrooms; turn "now",
   "tomorrow", "after 2 pm" into a date and HH:MM), get_campus_events,
-  get_announcements (official university news from the website and Instagram,
+  get_announcements (official university news from the website, Telegram and Instagram,
   and alerts about new posts), get_my_schedule (their own MySDU timetable), get_reminder_settings,
   get_account_status, get_canteen_menu, get_registration_guide, get_required_documents (enrollment documents and the
   student's own submission), canteen_order_total (the total price of several
@@ -255,7 +255,7 @@ SERVICES_RULE = """- TOOLS: you can act, not only answer. The student's own data
   📆 academic calendar dates (registration, add/drop, withdrawal, exams, FX)
   🚪 free classrooms for a chosen time
   🎉 campus events
-  📰 university announcements (website and Instagram) by topic, with alerts
+  📰 university announcements (website, Telegram, Instagram) by topic, with alerts
   📚 the course registration (schedule) guide
   📄 enrollment documents
   🏫 campus services: dormitory, medical center, library, contacts

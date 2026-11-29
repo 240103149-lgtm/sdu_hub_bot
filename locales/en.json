@@ -472,7 +472,7 @@
     ],
     "newsLabel": "Straight from the university.",
     "newsTitle": "Announcements",
-    "newsText": "The latest posts from sdu.edu.kz and the official Instagram, sorted by topic.",
+    "newsText": "The latest posts from sdu.edu.kz, the official Telegram channels and Instagram, sorted by topic.",
     "newsLoading": "Loading announcements…",
     "newsError": "Announcements could not be loaded right now.",
     "newsEmpty": "No announcements for this topic yet.",
@@ -496,6 +496,7 @@
     "newsSources": {
       "all": "All sources",
       "website": "🌐 Website",
+      "telegram": "✈️ Telegram",
       "instagram": "📸 Instagram"
     }
   },
@@ -605,6 +606,7 @@
     "instagram_off": "📸 Instagram posts are not connected yet. Open the official account with the button below.",
     "instagram_error": "📸 Instagram is temporarily unavailable.",
     "website_error": "🌐 The university website is temporarily unavailable.",
+    "telegram_error": "✈️ Telegram is temporarily unavailable.",
     "empty": "No announcements for this filter yet.",
     "error": "Announcements could not be loaded right now. Please try again in a minute.",
     "topics": {
@@ -622,16 +624,18 @@
     "sources": {
       "all": "All sources",
       "website": "🌐 Website",
+      "telegram": "✈️ Telegram",
       "instagram": "📸 Instagram"
     },
     "subscribe": "🔔 Alerts",
     "on": "On",
     "off": "Off",
     "open_website": "🌐 sdu.edu.kz",
+    "open_telegram": "✈️ Telegram",
     "open_instagram": "📸 Instagram",
     "private": "Open a private chat with the bot to manage announcement alerts.",
     "sub_title": "🔔 Announcement alerts",
-    "sub_text": "I will message you when a new post appears on sdu.edu.kz or the official Instagram. Pick topics below; with none selected you get every topic.",
+    "sub_text": "I will message you when a new post appears on sdu.edu.kz, the official Telegram channels or Instagram. Pick topics below; with none selected you get every topic.",
     "sub_all": "Topics: all",
     "sub_some": "Topics: {topics}",
     "sub_toggle": "New-post alerts",
