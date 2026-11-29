@@ -270,6 +270,7 @@ def register_accounts(app):
         fallbacks=[
             CommandHandler("cancel", cancel),
             CallbackQueryHandler(leave(bot.on_menu), pattern=bot.MENU_PATTERN),
+            CallbackQueryHandler(leave(bot.on_section), pattern=bot.SECTION_PATTERN),
             CallbackQueryHandler(leave(bot.on_lang_chosen), pattern=r"^lang:"),
             MessageHandler(tapped(*bot.KEYBOARD_ACTIONS, "calendar", "rooms", "events", "news", "canteen", "guide", "account"),
                            leave(bot.on_keyboard_button)),

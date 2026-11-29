@@ -258,21 +258,22 @@ async def reply(message, source: str, reply_markup: Any = None) -> None:
             )
 
 
-HOME_ACTIONS = ("deadline", "grade", "events", "news", "rooms", "guide", "documents", "lang")
-HOME_BUTTONS = {
-    lang: [(action, labels[action]) for action in HOME_ACTIONS]
-    for lang, labels in i18n.by_lang("home").items()
-}
 # grade, deadline and documents are entry points of the sign-in conversation
 # in accounts_bot, so their buttons are handled there, not by on_menu.
 MENU_PATTERN = r"^menu:(start|help|events|news|rooms|guide|lang|reset|account|canteen|calendar)$"
+SECTION_PATTERN = r"^sec:(study|campus|process|alerts)$"
 
 
 def home_keyboard(lang: str) -> InlineKeyboardMarkup:
-    """Main actions, two per row (language last). Callback data is language-independent."""
-    buttons = [InlineKeyboardButton(label, callback_data=f"menu:{action}")
-               for action, label in HOME_BUTTONS[core.normalize_lang(lang)]]
-    return InlineKeyboardMarkup([buttons[i:i + 2] for i in range(0, len(buttons), 2)])
+    """The same four sections as the keyboard under the message field, as
+    inline buttons (/help, group chats), plus the language. Callback data is
+    language-independent."""
+    lang = core.normalize_lang(lang)
+    labels = KEYBOARD_LABELS[lang]
+    sections = [InlineKeyboardButton(labels[action], callback_data=f"sec:{action}") for action in KEYBOARD_ACTIONS]
+    rows = [sections[i:i + 2] for i in range(0, len(sections), 2)]
+    rows.append([InlineKeyboardButton(i18n.section(lang, "home")["lang"], callback_data="menu:lang")])
+    return InlineKeyboardMarkup(rows)
 
 
 # The keyboard under the message field in private chats. A tap sends the
@@ -332,15 +333,21 @@ def section_card(action: str, lang: str) -> tuple[str, InlineKeyboardMarkup]:
     lines = [f"**{section['title']}**", section["intro"], "", f"**{texts['ask_like']}**"]
     lines += [f"• «{example}»" for example in section["examples"]]
     lines += ["", texts["buttons_hint"]]
+    return "\n".join(lines), section_keyboard(action, lang)
+
+
+def section_keyboard(action: str, lang: str) -> InlineKeyboardMarkup:
+    """The shortcut buttons of one section."""
+    lang = core.normalize_lang(lang)
+    texts = SECTIONS[lang]
 
     def label(key: str) -> str:
         if key == "schedule":
             return i18n.section(lang, "notifications")["schedule"]
         return texts[key] if key in texts else KEYBOARD_LABELS[lang][key]
 
-    rows = [[InlineKeyboardButton(label(key), callback_data=data) for key, data in row]
-            for row in SECTION_BUTTONS[action]]
-    return "\n".join(lines), InlineKeyboardMarkup(rows)
+    return InlineKeyboardMarkup([[InlineKeyboardButton(label(key), callback_data=data) for key, data in row]
+                                 for row in SECTION_BUTTONS[action]])
 
 
 def keyboard_key(lang: str) -> str:
@@ -671,6 +678,13 @@ async def on_guide_retry(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await cmd_guide(update, context)
 
 
+async def on_section(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """A section button under /help or in a group: the same card as the keyboard tap."""
+    await update.callback_query.answer()
+    text, markup = section_card(update.callback_query.data.split(":", 1)[1], user_lang(update, context))
+    await reply(update.effective_message, text, reply_markup=markup)
+
+
 async def open_shortcut(update: Update, context: ContextTypes.DEFAULT_TYPE, action: str) -> None:
     """👤 Account, 🍽 Canteen and 📆 Calendar, from a button or the keyboard."""
     lang = user_lang(update, context)
@@ -806,6 +820,7 @@ def build_application() -> Application:
     app.add_handler(CallbackQueryHandler(on_guide_file, pattern=r"^guide:file$"))
     app.add_handler(CallbackQueryHandler(on_lang_chosen, pattern=r"^lang:"))
     app.add_handler(CallbackQueryHandler(on_menu, pattern=MENU_PATTERN))
+    app.add_handler(CallbackQueryHandler(on_section, pattern=SECTION_PATTERN))
     app.add_handler(MessageHandler(
         filters.ChatType.PRIVATE & filters.Text(keyboard_labels(*KEYBOARD_ACTIONS, "calendar", "rooms", "events", "news", "canteen", "guide", "account")),
         on_keyboard_button,

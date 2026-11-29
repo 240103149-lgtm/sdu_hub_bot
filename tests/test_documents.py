@@ -629,9 +629,9 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         await self.text('/cancel')
         self.assertIn('Send /documents', self.last_text())
         self.assertNotIn('login_flow', self.app.user_data[42])
-        # /documents is no longer in the "/" menu, but the 📄 button and the help keep it.
+        # /documents is no longer in the "/" menu, but the 📄 button in 📋 Processes keeps it.
         self.assertNotIn('documents', [name for name, _ in telegram_bot.COMMAND_LABELS['en']])
-        self.assertIn('documents', [action for action, _ in telegram_bot.HOME_BUTTONS['kk']])
+        self.assertIn(('documents', 'menu:documents'), [b for row in telegram_bot.SECTION_BUTTONS['process'] for b in row])
         self.ai.assert_not_awaited()
 
 

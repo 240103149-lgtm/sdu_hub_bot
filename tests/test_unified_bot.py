@@ -213,8 +213,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         await self.update('/start', user_id=-100, chat_type='group')  # a group keeps the inline menu
         keyboard = self.send.call_args.kwargs['reply_markup'].inline_keyboard
         self.assertEqual([b.callback_data for row in keyboard for b in row],
-                         ['menu:deadline', 'menu:grade', 'menu:events', 'menu:news', 'menu:rooms', 'menu:guide',
-                          'menu:documents', 'menu:lang'])
+                         ['sec:study', 'sec:campus', 'sec:process', 'sec:alerts', 'menu:lang'])
         self.ai.assert_not_awaited()
 
     async def test_menu_events_rooms_and_guide_work_without_commands(self):
@@ -367,6 +366,17 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         await self.update('/help', user_id=-100, chat_type='group')
         self.set_commands.assert_awaited_once()  # group chats keep the default menu
         self.ai.assert_awaited_once()  # the question itself was still answered
+
+    async def test_help_and_groups_show_the_same_four_sections(self):
+        await self.update('/help')
+        keyboard = self.send.call_args.kwargs['reply_markup'].inline_keyboard
+        self.assertEqual([b.callback_data for row in keyboard for b in row],
+                         ['sec:study', 'sec:campus', 'sec:process', 'sec:alerts', 'menu:lang', 'menu:reset'])
+        await self.update(callback='sec:campus')
+        self.assertIn('Не жаңалық?', self.send.call_args.kwargs['text'])
+        self.assertEqual([b.callback_data for row in self.send.call_args.kwargs['reply_markup'].inline_keyboard for b in row],
+                         ['menu:news', 'menu:events', 'menu:rooms', 'menu:canteen'])
+        self.ai.assert_not_awaited()
 
     async def test_four_sections_explain_what_to_ask_and_offer_shortcuts(self):
         def buttons():

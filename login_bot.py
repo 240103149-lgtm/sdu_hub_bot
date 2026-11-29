@@ -19,7 +19,15 @@ from telegram.ext import ContextTypes, ConversationHandler
 import core
 import grade_bot
 import i18n
-from telegram_bot import home_keyboard, user_lang
+from telegram_bot import section_keyboard, user_lang
+
+
+def signed_in_keyboard(lang: str) -> InlineKeyboardMarkup:
+    """After signing in: "My studies" shortcuts plus documents."""
+    rows = list(section_keyboard("study", lang).inline_keyboard)
+    rows.append([InlineKeyboardButton(i18n.section(lang, "keyboard")["documents"], callback_data="menu:documents")])
+    return InlineKeyboardMarkup(rows)
+
 
 T = i18n.by_key("login")  # locales/<lang>.json, section "login"
 
@@ -38,7 +46,7 @@ async def cmd_login(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     student_id = _student_id(context)
     if student_id:
         await update.effective_message.reply_text(
-            t("already", lang).format(id=student_id), reply_markup=home_keyboard(lang)
+            t("already", lang).format(id=student_id), reply_markup=signed_in_keyboard(lang)
         )
         return ConversationHandler.END
     keyboard = InlineKeyboardMarkup([[
@@ -66,5 +74,5 @@ async def after_login(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await context.bot.send_message(
         chat_id=update.effective_chat.id,
         text=t("signed_in", lang).format(id=_student_id(context)),
-        reply_markup=home_keyboard(lang),
+        reply_markup=signed_in_keyboard(lang),
     )
