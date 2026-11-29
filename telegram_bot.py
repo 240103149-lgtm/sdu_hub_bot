@@ -263,7 +263,7 @@ HOME_BUTTONS = {
 }
 # grade, deadline and documents are entry points of the sign-in conversation
 # in accounts_bot, so their buttons are handled there, not by on_menu.
-MENU_PATTERN = r"^menu:(start|help|events|news|rooms|guide|lang|reset)$"
+MENU_PATTERN = r"^menu:(start|help|events|news|rooms|guide|lang|reset|account|canteen|calendar)$"
 
 
 def home_keyboard(lang: str) -> InlineKeyboardMarkup:
@@ -276,14 +276,17 @@ def home_keyboard(lang: str) -> InlineKeyboardMarkup:
 # The keyboard under the message field in private chats. A tap sends the
 # label as a message; the handlers below (and accounts_bot for the actions
 # that may need a sign-in) open the feature without the AI.
-KEYBOARD_ACTIONS = ("account", "calendar", "rooms", "events", "news", "canteen", "guide", "documents")
-# Grades and deadlines are buttons inside 👤 Account now. Their labels still
-# work when typed or tapped on an older keyboard.
-OLD_KEYBOARD_ACTIONS = ("grade", "deadline")
+# Four sections. A tap shows what the bot can do there, example questions to
+# write and buttons for the most used actions (section_card).
+KEYBOARD_ACTIONS = ("study", "campus", "process", "alerts")
+# The labels of older keyboards still work when typed or tapped: a chat gets
+# the new keyboard only with its next answer.
+OLD_KEYBOARD_ACTIONS = ("grade", "deadline", "account", "calendar", "rooms", "events", "news",
+                        "canteen", "guide", "documents")
 KEYBOARD_LABELS: dict[str, dict[str, str]] = i18n.by_lang("keyboard")
 # Bump when KEYBOARD_ACTIONS or the labels change: chats then get the new
 # keyboard with their next answer.
-KEYBOARD_VERSION = 4
+KEYBOARD_VERSION = 5
 
 
 def reply_keyboard(lang: str) -> ReplyKeyboardMarkup:
@@ -300,10 +303,42 @@ def keyboard_labels(*actions: str) -> list[str]:
 
 def keyboard_action(label: str) -> str | None:
     for lang in core.LANGS:
-        for action in KEYBOARD_ACTIONS:
+        for action in KEYBOARD_ACTIONS + OLD_KEYBOARD_ACTIONS:
             if KEYBOARD_LABELS[lang][action] == (label or "").strip():
                 return action
     return None
+
+
+SECTIONS: dict[str, dict] = i18n.by_lang("sections")
+# (label key, callback) per row; labels come from the "keyboard" section
+# unless they are a "sections" key (alerts_*) or the timetable.
+SECTION_BUTTONS = {
+    "study": [[("grade", "menu:grade"), ("deadline", "menu:deadline")],
+              [("schedule", "schedule:home"), ("account", "menu:account")]],
+    "campus": [[("news", "menu:news"), ("events", "menu:events")],
+               [("rooms", "menu:rooms"), ("canteen", "menu:canteen")]],
+    "process": [[("calendar", "menu:calendar"), ("guide", "menu:guide")],
+                [("documents", "menu:documents")]],
+    "alerts": [[("alerts_reminders", "notify:home")], [("alerts_news", "news:sub")]],
+}
+
+
+def section_card(action: str, lang: str) -> tuple[str, InlineKeyboardMarkup]:
+    """What the bot does in one section, questions to write, and shortcuts."""
+    lang = core.normalize_lang(lang)
+    texts, section = SECTIONS[lang], SECTIONS[lang][action]
+    lines = [f"**{section['title']}**", section["intro"], "", f"**{texts['ask_like']}**"]
+    lines += [f"• «{example}»" for example in section["examples"]]
+    lines += ["", texts["buttons_hint"]]
+
+    def label(key: str) -> str:
+        if key == "schedule":
+            return i18n.section(lang, "notifications")["schedule"]
+        return texts[key] if key in texts else KEYBOARD_LABELS[lang][key]
+
+    rows = [[InlineKeyboardButton(label(key), callback_data=data) for key, data in row]
+            for row in SECTION_BUTTONS[action]]
+    return "\n".join(lines), InlineKeyboardMarkup(rows)
 
 
 def keyboard_key(lang: str) -> str:
@@ -472,28 +507,19 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def on_keyboard_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """A keyboard tap that needs no sign-in (grades, deadlines and documents
     are entry points of the sign-in conversation in accounts_bot)."""
-    from accounts_bot import cmd_account
+    from announcements_bot import cmd_news
     from events_bot import cmd_events
     from rooms_bot import cmd_rooms
 
-    from assistant_bot import answer_question
-
     action = keyboard_action(update.effective_message.text)
-    if action == "calendar":
-        # The dates are answered in the student's language from the academic
-        # calendar (and the portal's System Calendar card when signed in).
-        lang = user_lang(update, context)
-        await answer_question(update, context, question=KEYBOARD_LABELS[lang]["calendar_question"])
+    if action in KEYBOARD_ACTIONS:
+        text, markup = section_card(action, user_lang(update, context))
+        await reply(update.effective_message, text, reply_markup=markup)
         return
-    if action == "canteen":
-        import canteen
-
-        for card in canteen.render_places(user_lang(update, context)):  # one message per counter
-            await reply(update.effective_message, card)
+    if action in ("account", "canteen", "calendar"):
+        await open_shortcut(update, context, action)
         return
-    from announcements_bot import cmd_news
-
-    handlers = {"rooms": cmd_rooms, "events": cmd_events, "news": cmd_news, "guide": cmd_guide, "account": cmd_account}
+    handlers = {"rooms": cmd_rooms, "events": cmd_events, "news": cmd_news, "guide": cmd_guide}
     if action in handlers:
         context.args = []
         await handlers[action](update, context)
@@ -635,6 +661,26 @@ async def on_guide_retry(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await cmd_guide(update, context)
 
 
+async def open_shortcut(update: Update, context: ContextTypes.DEFAULT_TYPE, action: str) -> None:
+    """👤 Account, 🍽 Canteen and 📆 Calendar, from a button or the keyboard."""
+    lang = user_lang(update, context)
+    if action == "account":
+        from accounts_bot import cmd_account
+
+        await cmd_account(update, context)
+    elif action == "canteen":
+        import canteen
+
+        for card in canteen.render_places(lang):  # one message per counter
+            await reply(update.effective_message, card)
+    elif action == "calendar":
+        from assistant_bot import answer_question
+
+        # The dates are answered in the student's language from the academic
+        # calendar (and the portal's System Calendar card when signed in).
+        await answer_question(update, context, question=KEYBOARD_LABELS[lang]["calendar_question"])
+
+
 async def on_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Main-menu buttons use the same feature handlers as slash commands."""
     from announcements_bot import cmd_news
@@ -644,6 +690,10 @@ async def on_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     await query.answer()
     action = query.data.split(":", 1)[1]
+    if action in ("account", "canteen", "calendar"):
+        # Section shortcuts that have no callback of their own: the same as the keyboard taps.
+        await open_shortcut(update, context, action)
+        return
     handlers = {
         "start": cmd_start, "help": cmd_help, "guide": cmd_guide,
         "lang": cmd_lang, "events": cmd_events, "news": cmd_news, "rooms": cmd_rooms,
@@ -747,7 +797,7 @@ def build_application() -> Application:
     app.add_handler(CallbackQueryHandler(on_lang_chosen, pattern=r"^lang:"))
     app.add_handler(CallbackQueryHandler(on_menu, pattern=MENU_PATTERN))
     app.add_handler(MessageHandler(
-        filters.ChatType.PRIVATE & filters.Text(keyboard_labels("calendar", "rooms", "events", "news", "canteen", "guide", "account")),
+        filters.ChatType.PRIVATE & filters.Text(keyboard_labels(*KEYBOARD_ACTIONS, "calendar", "rooms", "events", "news", "canteen", "guide", "account")),
         on_keyboard_button,
     ))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_question))

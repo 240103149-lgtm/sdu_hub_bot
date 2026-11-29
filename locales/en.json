@@ -544,7 +544,11 @@
     "account": "👤 Account",
     "calendar": "📆 Calendar",
     "calendar_question": "What are the main academic calendar dates of this semester?",
-    "canteen": "🍽 Canteen"
+    "canteen": "🍽 Canteen",
+    "study": "👤 My studies",
+    "campus": "🏫 Campus",
+    "process": "📋 Processes",
+    "alerts": "🔔 Alerts"
   },
   "canteen": {
     "title": "🍽 SDU canteen: prices",
@@ -636,5 +640,49 @@
     "back": "⬅️ Announcements",
     "notify_row": "📰 Announcements",
     "push": "📰 New on {source}\n{title}\n\n{summary}\n\n{url}"
+  },
+  "sections": {
+    "ask_like": "💬 Ask me, for example:",
+    "buttons_hint": "Or tap a button 👇",
+    "study": {
+      "title": "👤 My studies",
+      "intro": "I help with your own MySDU and Moodle data.",
+      "examples": [
+        "What did I get in Discrete Mathematics?",
+        "What is my GPA?",
+        "Which deadlines do I have this week?",
+        "When do my classes start tomorrow?"
+      ]
+    },
+    "campus": {
+      "title": "🏫 Campus",
+      "intro": "University news, events, free rooms and the canteen.",
+      "examples": [
+        "What's new?",
+        "Which events are on this week?",
+        "Is there a free room right now?",
+        "What's in the canteen today?"
+      ]
+    },
+    "process": {
+      "title": "📋 Processes",
+      "intro": "University rules and processes: deadlines, documents, applications.",
+      "examples": [
+        "How do I get a certificate?",
+        "When does withdrawal end?",
+        "How do I register for FX?",
+        "How do I take an academic leave?"
+      ]
+    },
+    "alerts": {
+      "title": "🔔 Alerts",
+      "intro": "I remind you of what matters: classes, deadlines and new announcements.",
+      "examples": [
+        "Turn on class and deadline reminders",
+        "I want alerts about scholarship news"
+      ]
+    },
+    "alerts_reminders": "📚 Class and deadline reminders",
+    "alerts_news": "📰 News alerts"
   }
 }
