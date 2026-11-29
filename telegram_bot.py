@@ -74,6 +74,8 @@ if os.getenv("BOT_STATE_PATH", "").strip():
     STATE_FILE = Path(os.environ["BOT_STATE_PATH"]).expanduser()
 
 LANG_BUTTONS = [("kk", "🇰🇿 Қазақша"), ("ru", "🇷🇺 Русский"), ("en", "🇬🇧 English")]
+# The first /start, before any language is known: all three at once.
+FIRST_LANG_PROMPT = "🌐 " + " · ".join(i18n.section(code, "bot")["choose_lang"].rstrip(":") for code, _ in LANG_BUTTONS)
 
 # ------------------------------------------------------------ bot texts ----
 
@@ -449,6 +451,8 @@ def user_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
     lang = core.DEFAULT_LANG
     if context.user_data is not None:
         context.user_data["lang"] = lang
+        # Not chosen yet: the first /start asks (first_start_picker).
+        context.user_data["lang_default"] = True
     return lang
 
 
@@ -497,6 +501,11 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             from notifications_bot import cmd_notifications
 
             await cmd_notifications(update, context)
+            return
+        if context.user_data.get("lang_default"):
+            # A new student picks the language first; the welcome and the
+            # keyboard then come in it (on_lang_chosen). Asked only once.
+            await update.effective_message.reply_text(FIRST_LANG_PROMPT, reply_markup=language_keyboard())
             return
         context.user_data["keyboard"] = keyboard_key(lang)
         await reply(update.effective_message, welcome_text(update, lang), reply_markup=reply_keyboard(lang))
@@ -587,6 +596,7 @@ async def on_lang_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     query = update.callback_query
     chosen = core.normalize_lang(query.data.split(":", 1)[-1])
     context.user_data["lang"] = chosen
+    context.user_data.pop("lang_default", None)
     # "Language switched" is a short pop-up, not one more message in the chat.
     await query.answer(text("lang_set", chosen))
     if update.effective_chat.type == "private":

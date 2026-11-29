@@ -170,9 +170,16 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_new_users_start_in_english_despite_telegram_locale(self):
         self.app.user_data[42].pop('lang', None)
         await self.update('/start')  # Synthetic Telegram user locale is Kazakh.
-        self.assertEqual(self.app.user_data[42]['lang'], 'en')
+        self.assertEqual(self.app.user_data[42]['lang'], 'en')  # until the student picks one
+        # The first /start asks for the language in all three languages.
+        self.assertEqual(self.send.call_args.kwargs['text'], '🌐 Тілді таңдаңыз · Выберите язык · Choose a language')
+        self.assertEqual([b.callback_data for b in self.send.call_args.kwargs['reply_markup'].inline_keyboard[0]],
+                         ['lang:kk', 'lang:ru', 'lang:en'])
+        await self.update(callback='lang:en')
         self.assertIn('Hi, Student!', self.send.call_args.kwargs['text'])
         self.assertEqual(self.send.call_args.kwargs['reply_markup'].keyboard[0][0].text, '👤 My studies')
+        await self.update('/start')  # asked only once
+        self.assertIn('Hi, Student!', self.send.call_args.kwargs['text'])
         await self.update(callback='lang:ru')
         await self.update('/start')
         self.assertIn('Привет, Student!', self.send.call_args.kwargs['text'])
