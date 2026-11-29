@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import time
 
 import core
@@ -107,6 +108,36 @@ def interrupted_signin(user_data: dict, text: str | None) -> bool:
     started = user_data.get("signin_started_at")
     return (isinstance(started, (int, float)) and 0 <= time.time() - started <= SIGNIN_WINDOW
             and looks_like_password(text))
+
+
+YES_WORDS = {
+    "иә", "ия", "иа", "йә", "иэ", "әрине", "арине", "жарайды", "болады", "қосайық", "қос", "кірейік", "кәне", "керек",
+    "да", "даа", "ага", "угу", "давай", "конечно", "хорошо", "ладно", "подключи", "подключай", "войти",
+    "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "ок", "окей", "go", "connect", "y", "👍", "✅",
+}
+NO_WORDS = {
+    "жоқ", "жок", "кейін", "болмайды",
+    "нет", "неа", "потом", "позже", "отмена", "отменить",
+    "no", "nope", "nah", "later", "cancel", "n", "👎", "❌",
+}
+NO_PHRASES = {"бас тарту", "қазір емес", "керек емес", "қажет емес", "не надо", "не нужно", "не сейчас", "not now"}
+
+
+def yes_no(text: str | None) -> bool | None:
+    """A short typed answer to a yes/no question: True, False or None (something else).
+
+    Only short replies count ("иә", "жоқ, кейін", "да, давай", "ok"), so a real
+    question such as "да, а где посмотреть оценки?" is not taken as consent.
+    """
+    plain = re.sub(r"[^\w\s👍👎✅❌]", " ", (text or "").casefold()).split()
+    if not plain or len(plain) > 3:
+        return None
+    joined = " ".join(plain)
+    if joined in NO_PHRASES or plain[0] in NO_WORDS:
+        return False
+    if plain[0] in YES_WORDS and not any(word in NO_WORDS for word in plain[1:]):
+        return True
+    return None
 
 
 def looks_like_password(text: str | None) -> bool:

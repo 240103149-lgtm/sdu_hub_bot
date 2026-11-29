@@ -140,6 +140,84 @@ async def assistant_moodle(update, context):
     return deadline.ASK_USER
 
 
+def typed_choice(portal: bool):
+    """A typed answer to "Connect now?" (✅ Sign up / ✖️ Cancel): "иә", "да",
+    "ok" work like the first button, "жоқ", "нет", "later" like the second.
+    Anything else is a new question: the sign-in is left and the AI answers it."""
+    async def run(update, context):
+        answer = login_guard.yes_no(update.message.text)
+        lang = bot.user_lang(update, context)
+        if answer is True:
+            if portal:
+                await update.effective_message.reply_text(grade.t("ask_id", lang))
+                return grade.ASK_ID
+            deadline._open_flow(update.effective_user.id)
+            await update.effective_message.reply_text(deadline.t("ask_user", lang))
+            return deadline.ASK_USER
+        if answer is False:
+            return await cancel(update, context)
+        await clear_login(update, context)
+        from assistant_bot import answer_question
+
+        await answer_question(update, context)
+        return ConversationHandler.END
+    return run
+
+
+class PendingAnswer(filters.MessageFilter):
+    """A short yes/no typed right after the AI assistant offered a sign-in
+    ([🔐 Sign in] [✖️ Not now]). It reads the student's saved state, so it never
+    matches during a sign-in (a password is never taken for an answer)."""
+
+    def __init__(self, app):
+        super().__init__(name="PendingAnswer")
+        self.app = app
+
+    def filter(self, message) -> bool:
+        from assistant_bot import PENDING_TTL
+
+        user = message.from_user
+        if user is None or message.chat.type != "private":
+            return False
+        data = self.app.user_data.get(user.id) or {}
+        pending = data.get("pending_ask")
+        if not pending or data.get("login_flow") or time.time() - pending.get("at", 0) > PENDING_TTL:
+            return False
+        return login_guard.yes_no(message.text) is not None
+
+
+async def typed_pending(update, context):
+    """The typed answer to the assistant's sign-in offer."""
+    pending = context.user_data.get("pending_ask") or {}
+    lang = bot.user_lang(update, context)
+    if login_guard.yes_no(update.message.text) is False:
+        from assistant_bot import t as assistant_text
+
+        context.user_data.pop("pending_ask", None)
+        await update.effective_message.reply_text(assistant_text("later", lang))
+        return ConversationHandler.END
+    if pending.get("account") == "moodle":
+        if context.user_data.get("moodle"):
+            from assistant_bot import resume
+            await resume(update, context)
+            return ConversationHandler.END
+        deadline._open_flow(update.effective_user.id)
+        await update.effective_message.reply_text(deadline.t("ask_user", lang))
+        return deadline.ASK_USER
+    if context.user_data.get("portal"):
+        from assistant_bot import resume
+        await resume(update, context)
+        return ConversationHandler.END
+    await update.effective_message.reply_text(grade.t("ask_id", lang))
+    return grade.ASK_ID
+
+
+async def pending_entry(update, context):
+    feature = "assistant_moodle" if (context.user_data.get("pending_ask") or {}).get("account") == "moodle" \
+        else "assistant_portal"
+    return await entry(feature, typed_pending)(update, context)
+
+
 async def reminder_signin(update, context):
     """Link an account directly from /notify without involving the AI."""
     if update.callback_query.data == "notify:link_portal":
@@ -240,6 +318,7 @@ def register_accounts(app):
             CallbackQueryHandler(menu_entry("login", login.cmd_login), pattern=r"^account:login$"),
             CallbackQueryHandler(menu_entry("assistant_portal", assistant_portal), pattern=r"^auth:portal$"),
             CallbackQueryHandler(menu_entry("assistant_moodle", assistant_moodle), pattern=r"^auth:moodle$"),
+            MessageHandler(filters.TEXT & ~filters.COMMAND & PendingAnswer(app), pending_entry),
             MessageHandler(tapped("grade"), entry("grade", grade.cmd_grade)),
             MessageHandler(tapped("deadline"), entry("deadline", deadline.cmd_deadline)),
             MessageHandler(tapped("documents"), entry("documents", docs.cmd_documents)),
@@ -253,6 +332,7 @@ def register_accounts(app):
                 CallbackQueryHandler(step(grade.on_choice), pattern=r"^grade:(register|cancel)$"),
                 CallbackQueryHandler(step(docs.on_signin_choice), pattern=r"^docs:(signin|nosignin)$"),
                 CallbackQueryHandler(step(login.on_choice), pattern=r"^login:(signin|cancel)$"),
+                MessageHandler(only_text, step(typed_choice(portal=True))),
             ],
             grade.ASK_ID: [MessageHandler(only_text, step(grade.on_student_id))],
             grade.ASK_PASSWORD: [
@@ -260,7 +340,8 @@ def register_accounts(app):
                 CallbackQueryHandler(step(grade.on_change_id), pattern=r"^grade:newid$"),
             ],
             grade.ASK_CODE: [MessageHandler(only_text, step(grade.on_code))],
-            deadline.CHOOSE: [CallbackQueryHandler(step(deadline.on_choice), pattern=r"^deadline:(register|cancel)$")],
+            deadline.CHOOSE: [CallbackQueryHandler(step(deadline.on_choice), pattern=r"^deadline:(register|cancel)$"),
+                              MessageHandler(only_text, step(typed_choice(portal=False)))],
             deadline.ASK_USER: [MessageHandler(only_text, step(deadline.on_username))],
             deadline.ASK_PASS: [
                 MessageHandler(only_text, step(deadline.on_password)),
