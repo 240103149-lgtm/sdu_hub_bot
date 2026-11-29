@@ -355,9 +355,16 @@ def keyboard_key(lang: str) -> str:
     return f"{KEYBOARD_VERSION}:{core.normalize_lang(lang)}"
 
 
-def help_keyboard(lang: str) -> InlineKeyboardMarkup:
-    """The main menu plus "New chat", which replaces the old /reset."""
-    rows = list(home_keyboard(lang).inline_keyboard)
+def help_keyboard(lang: str, private: bool = True) -> InlineKeyboardMarkup:
+    """Under /help. A private chat already has the four sections under the
+    message field, so /help only explains and offers language and "New chat"
+    (which replaces the old /reset). A group has no such keyboard, so it gets
+    the four sections here."""
+    lang = core.normalize_lang(lang)
+    if private:
+        rows = [[InlineKeyboardButton(i18n.section(lang, "home")["lang"], callback_data="menu:lang")]]
+    else:
+        rows = list(home_keyboard(lang).inline_keyboard)
     rows.append([InlineKeyboardButton(text("btn_new_chat", lang), callback_data="menu:reset")])
     return InlineKeyboardMarkup(rows)
 
@@ -567,7 +574,8 @@ async def edit_or_reply(update: Update, source: str, reply_markup: Any = None) -
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lang = user_lang(update, context)
-    await reply(update.effective_message, text("help", lang), reply_markup=help_keyboard(lang))
+    private = update.effective_chat.type == "private"
+    await reply(update.effective_message, text("help", lang), reply_markup=help_keyboard(lang, private))
 
 
 async def cmd_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

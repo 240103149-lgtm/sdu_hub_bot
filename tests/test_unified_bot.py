@@ -367,8 +367,12 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.set_commands.assert_awaited_once()  # group chats keep the default menu
         self.ai.assert_awaited_once()  # the question itself was still answered
 
-    async def test_help_and_groups_show_the_same_four_sections(self):
-        await self.update('/help')
+    async def test_help_explains_and_groups_show_the_four_sections(self):
+        await self.update('/help')  # a private chat has the sections under the message field already
+        keyboard = self.send.call_args.kwargs['reply_markup'].inline_keyboard
+        self.assertEqual([b.callback_data for row in keyboard for b in row], ['menu:lang', 'menu:reset'])
+        self.app.user_data[-100]['lang'] = 'kk'
+        await self.update('/help', user_id=-100, chat_type='group')
         keyboard = self.send.call_args.kwargs['reply_markup'].inline_keyboard
         self.assertEqual([b.callback_data for row in keyboard for b in row],
                          ['sec:study', 'sec:campus', 'sec:process', 'sec:alerts', 'menu:lang', 'menu:reset'])
