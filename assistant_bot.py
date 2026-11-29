@@ -423,7 +423,7 @@ class TelegramToolbox:
         self.cards.append(Card(text, markup))
         data = announcements.facts(feed, args)
         return assistant.ToolResult(data, summary="[shown: announcements: " + "; ".join(
-            f"{item['published'][:10]} {item['title']}" for item in data["announcements"][:5]) + "]")
+            f"{item['date']} {item['title']}" for item in data["announcements"][:5]) + "]")
 
     async def tool_get_registration_guide(self, args: dict, lang: str) -> assistant.ToolResult:
         try:
