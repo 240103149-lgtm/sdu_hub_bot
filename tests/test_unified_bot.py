@@ -481,6 +481,22 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('private chat', self.send.call_args.kwargs['text'])
         self.ai.assert_not_awaited()
 
+    async def test_connect_now_question_accepts_typed_yes_and_no(self):
+        await self.update('/deadline')
+        self.assertEqual(self.app.user_data[42]['login_flow'], 'deadline')
+        await self.update('иә')  # like ✅ Sign up
+        self.assertIn('Moodle', self.send.call_args.kwargs['text'])
+        self.assertIn(42, deadline_bot.ACTIVE)
+        await self.update('/cancel')
+        await self.update('/deadline')
+        await self.update('жоқ, кейін')  # like ✖️ Cancel
+        self.assertNotIn('login_flow', self.app.user_data[42])
+        self.ai.assert_not_awaited()
+        await self.update('/grade')
+        await self.update('не жаңалық?')  # a new question: answered by the AI, the sign-in is left
+        self.assertNotIn('login_flow', self.app.user_data[42])
+        self.ai.assert_awaited_once()
+
     async def test_logins_must_be_9_digit_student_numbers(self):
         await self.update('/deadline')
         await self.update(callback='deadline:register')

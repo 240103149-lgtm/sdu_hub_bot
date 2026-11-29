@@ -416,6 +416,27 @@ class AssistantBotTests(BotHarness):
         self.assertNotIn('secret-password', repr(dict(self.app.user_data[42])))
         self.assertEqual([chat['question'] for chat in self.model.chats], ['Show me my grades'] * 2)
 
+    async def test_typed_yes_starts_the_sign_in_and_typed_no_declines(self):
+        self.script(call('get_my_grades'))
+        await self.text('Show me my grades')
+        await self.text('иә')  # instead of tapping [🔐 Sign in]
+        self.assertIn('student number', self.last_text())
+        await self.text('240103149')
+        self.script(call('get_my_grades'), say('Your cumulative GPA is 3.50.'))
+        with patch.object(grade_bot.grade, 'PortalLogin', FakePortal), \
+             patch.object(grade_bot.grade, 'fetch_transcript', new=AsyncMock(return_value=transcript())):
+            await self.text('ok')  # a password that looks like "yes" is still the password
+        self.assertIn('Your cumulative GPA is 3.50.', self.all_sent())
+        self.assertNotIn('ok', [chat['question'] for chat in self.model.chats])
+        self.app.user_data[42].pop('portal')
+        self.script(call('get_my_grades'))
+        await self.text('Show me my grades')
+        chats = len(self.model.chats)
+        await self.text('жоқ')
+        self.assertNotIn('pending_ask', self.app.user_data[42])
+        self.assertNotIn('login_flow', self.app.user_data[42])
+        self.assertEqual(len(self.model.chats), chats)  # not sent to the AI
+
     async def test_deadlines_sign_in_to_moodle_then_answered_once(self):
         self.script(call('get_my_deadlines'))
         await self.text('What deadlines do I have?')
