@@ -1,5 +1,5 @@
 {
-  "client_id": "l_rLszJkrkLdXdz7m_TTrw",
+  "client_id": "s6zGLjeosWFiBMT8dd71ig",
   "redirect_uri": "https://sdu-hub-bot.vercel.app/api/me/sdu/callback",
   "scope": "profile:read schedule:read"
 }
