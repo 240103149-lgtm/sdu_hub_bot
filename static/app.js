@@ -2,6 +2,18 @@
   // Texts come from locales/<lang>.json (section "web"); main.py puts them here (US6).
 
 
+  // Opened as the Telegram mini app: Telegram puts its signed initData in the
+  // URL hash (#tgWebAppData=...). The server checks the signature and reuses the
+  // MySDU/Moodle sign-ins the student already made in the bot.
+  const telegramReady = (async () => {
+    const initData = new URLSearchParams(window.location.hash.slice(1)).get('tgWebAppData');
+    if (!initData) return;
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    try {
+      await fetch('/api/me/telegram', { method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-SDU-Hub': '1' }, body: JSON.stringify({ init_data: initData }) });
+    } catch { /* the site still works; the student can sign in by hand */ }
+  })();
   const history = [];
   let busy = false;
   let chatEpoch = 0;
@@ -117,6 +129,7 @@
     input.style.height = "auto";
 
     try {
+      await telegramReady;
       const res = await fetch("/api/me/chat", {
         credentials: "same-origin",
         method: "POST",
@@ -516,6 +529,7 @@
     const sequence = ++weekSequence;
     weekBusy = true; weekError = false; renderWeek();
     try {
+      await telegramReady;
       const response = await fetch('/api/me/month' + (requestedWeek ? '?month=' + encodeURIComponent(requestedWeek) : ''), { cache: 'no-store', credentials: 'same-origin' });
       if (!response.ok) throw new Error();
       const data = await response.json();
@@ -594,6 +608,8 @@
     tabs[next].focus(); showTab(tabs[next].dataset.view);
   });
   const oauthResult = new URLSearchParams(window.location.search).get('sdu');
+  const startView = new URLSearchParams(window.location.search).get('view');
+  if (['chat', 'events', 'schedule', 'guide'].includes(startView)) showTab(startView);
   if (oauthResult) { showTab('schedule'); if (oauthResult === 'denied') oauthNotice = t('oauthDenied'); window.history.replaceState(null, '', window.location.pathname); }
   applyLang();
   updateBotLinks();

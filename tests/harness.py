@@ -51,7 +51,7 @@ class BotHarness(unittest.IsolatedAsyncioTestCase):
         self.edit = mocked('edit_message_text', new=AsyncMock(return_value=message))
         self.answer = mocked('answer_callback_query', new=AsyncMock(return_value=True))
         self.delete = mocked('delete_message', new=AsyncMock(return_value=True))
-        for name in ('send_chat_action', 'set_my_commands', 'delete_my_commands'):
+        for name in ('send_chat_action', 'set_my_commands', 'delete_my_commands', 'set_chat_menu_button'):
             mocked(name, new=AsyncMock(return_value=True))
         mocked('get_me', new=AsyncMock(return_value=User(999, 'Hub', True, username='hub_test_bot')))
         for name in ('send_document', 'send_photo', 'edit_message_caption', 'edit_message_reply_markup'):

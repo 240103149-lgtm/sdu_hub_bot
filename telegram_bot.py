@@ -32,8 +32,10 @@ from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
+    MenuButtonWebApp,
     ReplyKeyboardMarkup,
     Update,
+    WebAppInfo,
 )
 from telegram.constants import ChatAction, ParseMode
 from telegram.error import TelegramError
@@ -758,6 +760,24 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
 # ---------------------------------------------------------- application ----
 
 
+def mini_app_url() -> str | None:
+    """The website opened from the bot's menu button (https only, as Telegram requires)."""
+    url = (os.getenv("WEBAPP_URL") or "https://sdu-hub-bot.vercel.app").strip().rstrip("/")
+    return url + "/?view=schedule" if url.startswith("https://") else None
+
+
+async def _set_mini_app_button(app: Application) -> None:
+    """Menu button "SDU Hub": opens the site inside Telegram, already signed in
+    with the MySDU/Moodle accounts linked here (web_accounts.telegram_sign_in)."""
+    url = mini_app_url()
+    if not url:
+        return
+    try:
+        await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="SDU Hub", web_app=WebAppInfo(url=url)))
+    except TelegramError as exc:
+        print(f"[bot] could not set the mini app menu button: {exc}")
+
+
 async def _post_init(app: Application) -> None:
     """English default menu; explicit language choices get a private-chat menu."""
     import notifications
@@ -775,6 +795,7 @@ async def _post_init(app: Application) -> None:
             )
         except TelegramError as exc:
             print(f"[bot] could not set the /review menu for {reviewer}: {exc}")
+    await _set_mini_app_button(app)
     for lang in ("kk", "ru"):
         # Remove old locale-based menus so Telegram locale does not override English.
         await app.bot.delete_my_commands(language_code=lang)

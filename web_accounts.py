@@ -8,12 +8,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import hmac
 import html
 import json
 import os
+import time
 from datetime import date, datetime, timedelta
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -164,6 +166,72 @@ async def moodle_login(body: Credentials, request: Request, response: Response):
         return {"status": "connected"}
     except moodle.MoodleError as exc:
         raise HTTPException(401 if exc.key == "bad_credentials" else 502, detail=exc.key) from None
+
+
+TELEGRAM_AUTH_MAX_AGE = 3600  # seconds; Telegram signs initData when the mini app opens
+
+
+class TelegramAuth(BaseModel):
+    init_data: SecretStr = Field(min_length=1, max_length=4096)
+
+
+def telegram_user_id(init_data: str, bot_token: str, now: float | None = None) -> int | None:
+    """The Telegram user who opened the mini app, or None if initData is not genuine.
+
+    https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+    secret = HMAC-SHA256(key="WebAppData", msg=bot_token); the hash is
+    HMAC-SHA256(key=secret, msg=sorted "key=value" lines without "hash")."""
+    if not bot_token:
+        return None
+    try:
+        fields = dict(parse_qsl(init_data, keep_blank_values=True, strict_parsing=True))
+    except ValueError:
+        return None
+    received = fields.pop("hash", "")
+    check = "\n".join(f"{key}={value}" for key, value in sorted(fields.items()))
+    secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
+    expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    if not received or not hmac.compare_digest(expected, received):
+        return None
+    try:
+        signed_at = int(fields.get("auth_date", "0"))
+        user = json.loads(fields.get("user", ""))
+        user_id = int(user["id"])
+    except (ValueError, TypeError, KeyError):
+        return None
+    if abs((now or time.time()) - signed_at) > TELEGRAM_AUTH_MAX_AGE or user_id <= 0:
+        return None
+    return user_id
+
+
+@router.post("/telegram")
+async def telegram_sign_in(body: TelegramAuth, request: Request, response: Response):
+    """Inside the Telegram mini app: reuse the MySDU and Moodle sign-ins the
+    student already made in the bot, so the site does not ask again."""
+    same_origin(request)
+    _cipher()
+    user_id = telegram_user_id(body.init_data.get_secret_value(), (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip())
+    if user_id is None:
+        raise HTTPException(401, detail="invalid_telegram_data")
+    import bot_store
+    store = bot_store.current()
+    if store is None:
+        raise HTTPException(503, detail="bot_state_not_configured")
+    try:
+        record = await store.load_user(user_id) or {}
+    except bot_store.StoreError:
+        raise HTTPException(502, detail="bot_state_unavailable") from None
+    # A sign-in made on the site itself is kept; only missing ones come from the bot.
+    linked = {"mysdu": bool(read_session(request, "mysdu")), "moodle": bool(read_session(request, "moodle"))}
+    portal = record.get("portal")
+    if not linked["mysdu"] and isinstance(portal, dict) and isinstance(portal.get("cookies"), dict) and portal["cookies"]:
+        write_session(response, request, "mysdu", {"cookies": portal["cookies"]})
+        linked["mysdu"] = True
+    session = record.get("moodle")
+    if not linked["moodle"] and isinstance(session, dict) and session:
+        write_session(response, request, "moodle", session)
+        linked["moodle"] = True
+    return linked
 
 
 @router.post("/disconnect")
