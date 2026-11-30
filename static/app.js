@@ -445,21 +445,22 @@
     title.id = 'calendar-detail-title'; detail.append(title);
     const entries = monthEntries().filter(item => item.date === dateKey).sort((a, b) => a.sort.localeCompare(b.sort));
     if (!entries.length) detail.append(el('p', 'caption', t(['mysdu', 'moodle'].some(source => weekData?.[source]?.status === 'unavailable') ? 'weekSourceError' : 'calendarDayEmpty')));
+    const list = el('div', 'day-list'); detail.append(list);
     entries.forEach(item => {
-      const card = el('article', 'lesson' + (item.source === 'moodle' ? ' deadline-lesson' : '') + (item.completed === true ? ' completed-lesson' : ''));
-      const time = item.source === 'mysdu' && item.end ? item.start + '–' + item.end : item.sort;
-      card.append(el('span', 'source-label', item.source === 'moodle' ? 'Moodle' : 'MySDU'), el('time', '', time), el('strong', '', item.title || item.course));
-      if (item.title !== item.course) card.append(el('p', '', item.course + (item.section ? ' · ' + item.section : '')));
-      if (item.source === 'mysdu') card.append(el('p', '', '📍 ' + (item.room || t('eventVenue'))));
-      if (item.source === 'moodle') {
-        const status = item.completed === true ? 'taskCompleted' : item.completed === false ? 'taskPending' : 'taskUnknown';
-        card.append(el('span', 'task-status ' + (item.completed === true ? 'done' : ''), (item.completed === true ? '✓ ' : '') + t(status)));
-        if (/^https:\/\/moodle\.sdu\.edu\.kz\//.test(item.url || '')) {
-          const link = el('a', 'text-button calendar-link', t('calendarOpenMoodle'));
-          link.href = item.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link);
-        }
+      const moodleItem = item.source === 'moodle';
+      const row = el('article', 'day-entry' + (moodleItem ? ' deadline' : '') + (item.completed === true ? ' done' : ''));
+      const time = el('div', 'day-time'); time.append(el('strong', '', item.sort));
+      if (!moodleItem && item.end) time.append(el('span', '', item.end));
+      const info = el('div', 'day-info'); info.append(el('strong', '', item.title || item.course));
+      const meta = moodleItem
+        ? ['Moodle', item.title !== item.course ? item.course : '', (item.completed === true ? '✓ ' : '') + t(item.completed === true ? 'taskCompleted' : item.completed === false ? 'taskPending' : 'taskUnknown')]
+        : [item.title !== item.course ? item.course : '', item.section, '📍 ' + (item.room || t('eventVenue'))];
+      info.append(el('span', 'day-meta', meta.filter(Boolean).join(' · ')));
+      if (moodleItem && /^https:\/\/moodle\.sdu\.edu\.kz\//.test(item.url || '')) {
+        const link = el('a', 'day-link', t('calendarOpenMoodle'));
+        link.href = item.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; info.append(link);
       }
-      detail.append(card);
+      row.append(time, info); list.append(row);
     });
     $('close-day').setAttribute('aria-label', t('dismiss'));
     if (!$('day-dialog').open) { $('day-dialog').showModal(); $('day-dialog').scrollTop = 0; }
