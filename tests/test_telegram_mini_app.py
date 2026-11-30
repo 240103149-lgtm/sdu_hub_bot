@@ -73,7 +73,8 @@ class MiniAppSignInTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {'mysdu': True, 'moodle': True})
         self.store.load_user.assert_awaited_once_with(42)
-        self.assertEqual(self.session(response, 'mysdu'), {'cookies': PORTAL['cookies']})
+        self.assertEqual(self.session(response, 'mysdu'), {'cookies': PORTAL['cookies'], 'student_id': '240103092'})
+        self.assertEqual(self.session(response, 'student'), {'student_id': '240103092'})
         self.assertEqual(self.session(response, 'moodle'), MOODLE)
         self.assertNotIn('bot-portal-session', response.text)
 

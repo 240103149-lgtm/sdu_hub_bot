@@ -26,10 +26,12 @@ import grade
 import moodle
 import portal_schedule
 import rooms
+import saved_schedule
 
 router = APIRouter(prefix="/api/me")
 SESSION_TTL = 8 * 3600
 PENDING_TTL = 600
+STUDENT_TTL = 180 * 86400  # which student this browser belongs to: finds the saved timetable
 PREFIX = "sdu_web_"
 
 
@@ -41,12 +43,16 @@ def _cipher() -> Fernet:
     return Fernet(base64.urlsafe_b64encode(key))
 
 
+def _ttl(account: str) -> int:
+    return {"pending": PENDING_TTL, "student": STUDENT_TTL}.get(account, SESSION_TTL)
+
+
 def read_session(request: Request, account: str) -> dict:
     token = request.cookies.get(PREFIX + account, "")
     if not token or len(token) > 3800:
         return {}
     try:
-        raw = _cipher().decrypt(token.encode(), ttl=PENDING_TTL if account == "pending" else SESSION_TTL)
+        raw = _cipher().decrypt(token.encode(), ttl=_ttl(account))
         data = json.loads(raw)
         return data["session"] if data.get("account") == account and isinstance(data.get("session"), dict) else {}
     except (InvalidToken, ValueError, KeyError, TypeError):
@@ -57,7 +63,7 @@ def write_session(response: Response, request: Request, account: str, session: d
     token = _cipher().encrypt(json.dumps({"account": account, "session": session}, separators=(",", ":")).encode()).decode()
     if len(token) > 3800:
         raise HTTPException(503, detail="session_too_large")
-    response.set_cookie(PREFIX + account, token, max_age=PENDING_TTL if account == "pending" else SESSION_TTL,
+    response.set_cookie(PREFIX + account, token, max_age=_ttl(account),
                         httponly=True, secure=bool(os.getenv("VERCEL")) or request.url.scheme == "https",
                         samesite="strict", path="/api/me")
 
@@ -108,6 +114,15 @@ def _pending(login) -> dict:
     return {"cookies": login.cookies(), "form": serialized, "url": login._code_url}
 
 
+def remember_student(response: Response, request: Request, student_id: str | None, cookies: dict):
+    """The MySDU session, and (for the saved timetable) which student it is."""
+    session = {"cookies": cookies}
+    if student_id and core.valid_student_id(student_id):
+        session["student_id"] = student_id
+        write_session(response, request, "student", {"student_id": student_id})
+    write_session(response, request, "mysdu", session)
+
+
 @router.post("/mysdu/login")
 async def portal_login(body: Credentials, request: Request, response: Response):
     same_origin(request)
@@ -118,12 +133,12 @@ async def portal_login(body: Credentials, request: Request, response: Response):
     try:
         needs_code = await login.submit_credentials(body.username.strip(), body.password.get_secret_value())
         if needs_code:
-            write_session(response, request, "pending", _pending(login))
+            write_session(response, request, "pending", {**_pending(login), "student_id": body.username.strip()})
             return {"status": "code_required"}
         cookies = login.cookies()
         if not cookies:
             raise grade.PortalError("unexpected_page")
-        write_session(response, request, "mysdu", {"cookies": cookies})
+        remember_student(response, request, body.username.strip(), cookies)
         clear_session(response, "pending")
         return {"status": "connected"}
     except grade.PortalError as exc:
@@ -145,7 +160,7 @@ async def portal_code(body: Code, request: Request, response: Response):
         login._code_form = grade._soup(pending["form"]).find("form")
         login._code_url = pending["url"]
         await login.submit_code(body.code.get_secret_value().strip())
-        write_session(response, request, "mysdu", {"cookies": login.cookies()})
+        remember_student(response, request, pending.get("student_id"), login.cookies())
         clear_session(response, "pending")
         return {"status": "connected"}
     except grade.PortalError as exc:
@@ -225,7 +240,7 @@ async def telegram_sign_in(body: TelegramAuth, request: Request, response: Respo
     linked = {"mysdu": bool(read_session(request, "mysdu")), "moodle": bool(read_session(request, "moodle"))}
     portal = record.get("portal")
     if not linked["mysdu"] and isinstance(portal, dict) and isinstance(portal.get("cookies"), dict) and portal["cookies"]:
-        write_session(response, request, "mysdu", {"cookies": portal["cookies"]})
+        remember_student(response, request, str(portal.get("student_id") or ""), portal["cookies"])
         linked["mysdu"] = True
     session = record.get("moodle")
     if not linked["moodle"] and isinstance(session, dict) and session:
@@ -239,6 +254,9 @@ async def disconnect(body: Disconnect, request: Request, response: Response):
     same_origin(request)
     clear_session(response, body.account)
     if body.account == "mysdu":
+        student = read_session(request, "student").get("student_id") or read_session(request, "mysdu").get("student_id")
+        await saved_schedule.forget(student)
+        clear_session(response, "student")
         import sdu_oauth
         await sdu_oauth.disconnect(request, response)
         clear_session(response, "pending")
@@ -334,25 +352,40 @@ async def my_month(request: Request, response: Response, month: date | None = No
     last = first.replace(day=calendar.monthrange(first.year, first.month)[1])
     linked_moodle = read_session(request, 'moodle')
 
+    def dated(rows):
+        items = []
+        for offset in range(last.day):
+            day = first + timedelta(days=offset)
+            if not teaching_day(day):
+                continue  # the weekly timetable does not repeat outside the semester
+            items += [{**row, 'date': day.isoformat()} for row in rows if row['day'] == rooms.DAYS[day.weekday()]]
+        return items
+
+    async def saved_copy(result, student):
+        """When MySDU cannot be read: the last timetable saved for this student."""
+        saved = await saved_schedule.load(student)
+        if saved and saved['items']:
+            result.update(items=dated(saved['items']),
+                          saved_at=datetime.fromtimestamp(saved['saved_at'], rooms.CAMPUS_TZ).isoformat())
+        return result
+
     async def classes():
+        portal = await portal_session(request)
+        student = portal.get('student_id') or read_session(request, 'student').get('student_id')
         try:
-            portal = await portal_session(request)
             if not portal:
+                if student:  # signed out by an expired session, not by the student
+                    return await saved_copy({'status': 'expired', 'error': 'session_expired', 'items': []}, student)
                 return {'status': 'disconnected', 'items': []}
             rows = await portal_classes(portal)
-            dated = []
-            for offset in range(last.day):
-                day = first + timedelta(days=offset)
-                if not teaching_day(day):
-                    continue  # the weekly timetable does not repeat outside the semester
-                dated += [{**row, 'date': day.isoformat()} for row in rows if row['day'] == rooms.DAYS[day.weekday()]]
-            return {'status': 'ready', 'items': dated, 'synced_at': datetime.now(rooms.CAMPUS_TZ).isoformat()}
+            await saved_schedule.save(student, rows)
+            return {'status': 'ready', 'items': dated(rows), 'synced_at': datetime.now(rooms.CAMPUS_TZ).isoformat()}
         except (grade.PortalError, HTTPException) as exc:
             reason = exc.key if isinstance(exc, grade.PortalError) else str(exc.detail)
             if reason == 'session_expired':
                 clear_session(response, 'mysdu')
             status = {'session_expired': 'expired', 'two_factor_required': 'code_required', 'permission_denied': 'permission_required', 'oauth_storage_not_configured': 'not_configured'}.get(reason, 'unavailable')
-            return {'status': status, 'error': reason, 'items': []}
+            return await saved_copy({'status': status, 'error': reason, 'items': []}, student)
 
     async def tasks():
         if not linked_moodle:

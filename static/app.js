@@ -497,6 +497,7 @@
     $('week-range').textContent = t('calendarMonths')[first.getUTCMonth()] + ' ' + first.getUTCFullYear();
     const errors = ['mysdu', 'moodle'].filter(account => ['unavailable', 'code_required', 'permission_required', 'not_configured'].includes(weekData?.[account]?.status)).map(account => weekData[account].status === 'not_configured' ? t('oauthStorageRequired') : weekData[account].status === 'code_required' ? t('portalCodeRequired') : weekData[account].status === 'permission_required' ? t('portalPermissionRequired') : t('sourceUnavailable').replace('{source}', account === 'mysdu' ? 'MySDU' : 'Moodle'));
     if (oauthNotice) errors.push(oauthNotice);
+    if (weekData?.mysdu?.saved_at && weekData.mysdu.items?.length) errors.push(t('calendarSavedCopy').replace('{date}', new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Almaty', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(weekData.mysdu.saved_at))));
     $('week-status').textContent = weekBusy ? t('weekLoading') : weekError ? t('weekLoadError') : errors.join(' ');
     $('week-status').classList.toggle('source-error', errors.length > 0 || weekError);
     ['previous-week', 'current-week', 'next-week', 'refresh-week'].forEach(id => { $(id).disabled = weekBusy; });

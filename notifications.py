@@ -33,6 +33,7 @@ import core
 import i18n
 import moodle
 import rooms
+import saved_schedule
 import student_schedule
 import grade
 import portal_schedule
@@ -130,6 +131,7 @@ async def personal_classes(data):
     if data.get("portal") != portal:
         return []
     data["personal_schedule_cache"] = {"session": signature, "fetched": time.time(), "items": items}
+    await saved_schedule.save(portal.get("student_id"), items)  # the website reads it too
     return items
 
 
@@ -208,7 +210,8 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
                 messages.append(("portal:expired", stamp, text, "portal:expired:" + _session_tag(portal)))
             elif exc.key not in ("session_expired", "two_factor_required"):
                 portal_ok = False
-                raw = stale_classes(data, portal)  # reminders keep coming from the last timetable
+                # Reminders keep coming from the last timetable: this session's, else the saved one.
+                raw = stale_classes(data, portal) or ((await saved_schedule.load(portal.get("student_id"))) or {}).get("items", [])
                 log.warning("MySDU unavailable; class reminders use the saved timetable")
         except (rooms.ScheduleError, OSError, ValueError):
             log.warning("Class reminders skipped: timetable unavailable")

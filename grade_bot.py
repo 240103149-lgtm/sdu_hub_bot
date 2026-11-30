@@ -311,9 +311,12 @@ async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 async def cmd_unlink(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lang = user_lang(update, context)
     _CACHE.pop(update.effective_user.id, None)
-    if context.user_data.pop("portal", None) is None:
+    portal = context.user_data.pop("portal", None)
+    if portal is None:
         await update.effective_message.reply_text(t("not_linked", lang))
         return
+    import saved_schedule
+    await saved_schedule.forget(portal.get("student_id"))
     await update.effective_message.reply_text(t("unlinked", lang))
 
 

@@ -9,6 +9,7 @@ import i18n
 import rooms
 import grade
 import notifications
+import saved_schedule
 from telegram_bot import reply, user_lang
 
 
@@ -172,10 +173,18 @@ async def personal_schedule_card(data, lang, query="", page=0):
                 text = t["portal_two_factor_required"] + "\n\n" + text
             return text, keyboard
         notifications.watch_portal(data)
+        saved = await saved_schedule.load((data.get("portal") or {}).get("student_id"))
+        if saved and saved["items"]:
+            text, keyboard = _schedule_lines(t, saved["items"], page)
+            return t["unavailable"] + "\n" + t["saved_schedule_note"] + "\n\n" + text, keyboard
         return t["unavailable"] + "\n" + t["portal_watch_note"], InlineKeyboardMarkup([
             [InlineKeyboardButton(t["schedule"], callback_data="schedule:home")],
             [InlineKeyboardButton(t["settings"], callback_data="notify:home")],
         ])
+    return _schedule_lines(t, items, page)
+
+
+def _schedule_lines(t, items, page):
     page = max(0, min(page, max(0, (len(items) - 1) // 8)))
     lines = [t["schedule"], t["portal_schedule"]]
     for item in items[page * 8:(page + 1) * 8]:

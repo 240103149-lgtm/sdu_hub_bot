@@ -35,6 +35,7 @@
           "student_schedule.py",
           "portal_schedule.py",
           "web_accounts.py",
+          "saved_schedule.py",
           "data/*.json",
           "locales/*.json",
           "static/**",
