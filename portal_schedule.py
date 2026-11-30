@@ -48,6 +48,11 @@ def _lesson(cell, day, start, end=None):
         return None
     course = f"{match[1]} {match[2]}"
     room = cell.get("data-room", "")
+    house = cell.find("img", src=re.compile(r"house", re.I))
+    if not room and house is not None and house.get("title"):
+        # MySDU: <img src="images/house.gif" title="Building: I 201(I 201)">: <span title="...">I 201</span>
+        label = cell.find("span", attrs={"title": house["title"]})
+        room = label.get_text(" ", strip=True) if label else ""
     room_match = re.search(r"\b([A-Z]\s*\d{1,3}[A-Za-z]?)\b", text)
     if not room and room_match:
         room = room_match[1]
@@ -58,6 +63,9 @@ def _lesson(cell, day, start, end=None):
     if not title:
         titled = cell.find(attrs={"title": True})
         title = titled["title"] if titled else course
+        # "INF 406 Data Ethics (2+1+0) [3cr / 5ECTS]" -> "Data Ethics"
+        title = re.sub(r"\s*\(\d+\+\d+\+\d+\).*$", "", title)
+        title = re.sub(r"^" + re.escape(match[1]) + r"\s*" + re.escape(match[2]) + r"\s*", "", title).strip() or course
     return {"course": course, "title": title, "day": day, "start": start, "end": end,
             "room": room, "section": section[0] if section else "", "source": "mysdu"}
 
@@ -185,13 +193,33 @@ def schedule_link(html: str, page_url: str) -> str | None:
     return None
 
 
+def ajax_form(html: str) -> dict[str, str] | None:
+    """The POST body MySDU's own showSchedule() sends for the selected term.
+
+    The Course Schedule page (?mod=schedule) only holds a term picker; its
+    script posts "mod=schedule&ajx=1&action=showSchedule&year=..&term=.." to
+    index.php and puts the returned timetable into the page."""
+    soup = BeautifulSoup(html, "html.parser")
+    if not any("showSchedule" in script.get_text() for script in soup.find_all("script")):
+        return None
+    picker = soup.find("select", id="ysem")
+    terms = [option for option in (picker.find_all("option") if picker else [])
+             if re.fullmatch(r"\d{4}#\d", str(option.get("value", "")))]
+    if not terms:
+        return None
+    chosen = next((option for option in terms if option.has_attr("selected")), terms[-1])
+    year, term = chosen["value"].split("#")
+    return {"mod": "schedule", "ajx": "1", "action": "showSchedule",
+            "year": year, "term": term, "type": "I", "details": "0"}
+
+
 async def fetch_schedule(cookies: dict, transport=None) -> list[dict]:
     async with httpx.AsyncClient(follow_redirects=True, timeout=grade.TIMEOUT,
                                  headers=grade.HEADERS, transport=transport) as client:
         for name, value in cookies.items():
             client.cookies.set(name, value, domain=urlsplit(grade.PORTAL_BASE).hostname, path="/")
-        async def get(url):
-            response = await grade._portal_request(client, "GET", url)
+        async def get(url, data=None):
+            response = await grade._portal_request(client, "POST" if data else "GET", url, data)
             soup = grade._soup(response.text)
             if not _same_portal(str(response.url)):
                 raise grade.PortalError("unexpected_page")
@@ -208,6 +236,10 @@ async def fetch_schedule(cookies: dict, transport=None) -> list[dict]:
         home = await get(grade.PORTAL_BASE + "/")
         url = schedule_link(home.text, str(home.url))
         page = await get(url) if url else home
+        form = ajax_form(page.text)
+        if form is not None:
+            # The Course Schedule page is a shell; the timetable comes from its AJAX call.
+            page = await get(urljoin(str(page.url), "index.php"), form)
         try:
             return parse_schedule(page.text)
         except (ValueError, TypeError, KeyError):

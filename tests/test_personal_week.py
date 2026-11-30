@@ -77,6 +77,65 @@ class PortalScheduleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.key, 'session_expired')
 
 
+# The real MySDU Course Schedule (2026-11): ?mod=schedule is only a term picker and
+# showSchedule() POSTs to index.php for the timetable grid below (names removed).
+SHELL = """<table><tr><td>Name Surname :</td><td>Student</td></tr></table>
+<select id="ysem"><option value="1#1">Select</option><option value="2025#2">(2025 - 2026) 2.term</option>
+<option value="2026#1" selected>(2026 - 2027) 1.term</option></select>
+<input type="radio" name="rgmode" value="I" id="rgI"><div id="div_results"></div>
+<script>function showSchedule() { var ysem = document.getElementById("ysem").value; var ys = ysem.split("#");
+Ajax.ajax({url : 'index.php?mod=schedule&ajx=1&action=showSchedule&year='+ys[0]+'&term='+ys[1]+'&type='+type+'&details='+details, method : 'POST', callback : cb_showSchedule }); }</script>"""
+
+
+def _slot(code, name, section, room, building='Main building - Engineering block'):
+    place = f'{building}: {room}({room})'
+    return (f'<td class="ctg"><a href="javascript:" title="{code} {name} (2+1+0) [3cr / 5ECTS]">{code}</a>&nbsp;'
+            f'<span name="details" style="display: none">{name} (2+1+0) [3cr / 5ECTS]<br></span> <span title="Theory">[{section}]</span>'
+            f'<img src="images/stud_icon.png" title="Teacher"><span name="details" style="display: none"><br>Teacher</span><br>'
+            f'<img src="images/house.gif" title="{place}">: <span name="details" style="display: none">{building}: ({room}) </span>'
+            f'<span title="{place}">{room}</span></td>')
+
+
+EMPTY = '<td class="ctg"> </td>'
+GRID = ('<b>2026-2027 1 term </b><table class="clTbl"><tr><td class="ctg">Day/Hour</td>'
+        + ''.join(f'<td class="ctg"><span title="{d}">{d[:2]}</span></td>' for d in ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'))
+        + '</tr><tr><td class="ctg"><span>08:30</span><br><span>09:20</span></td>' + EMPTY
+        + _slot('INF 406', 'Data Ethics &amp; Applied Analytics', '02-N', 'I 201') + EMPTY * 4
+        + '</tr><tr><td class="ctg"><span>10:30</span><br><span>11:20</span></td>' + EMPTY * 2
+        + _slot('INF 345', 'Fundamentals of DevOps', '03-P', 'VR 10', 'Virtual building') + EMPTY * 3 + '</tr></table>')
+
+
+class MySduAjaxScheduleTests(unittest.IsolatedAsyncioTestCase):
+    def test_parses_the_mysdu_timetable_grid(self):
+        self.assertEqual(portal_schedule.parse_schedule(GRID), [
+            {'course': 'INF 406', 'title': 'Data Ethics & Applied Analytics', 'day': 'Tu', 'start': '08:30',
+             'end': '09:20', 'room': 'I 201', 'section': '02-N', 'source': 'mysdu'},
+            {'course': 'INF 345', 'title': 'Fundamentals of DevOps', 'day': 'We', 'start': '10:30',
+             'end': '11:20', 'room': 'VR 10', 'section': '03-P', 'source': 'mysdu'}])
+
+    def test_schedule_shell_gives_the_selected_term_request(self):
+        self.assertEqual(portal_schedule.ajax_form(SHELL), {
+            'mod': 'schedule', 'ajx': '1', 'action': 'showSchedule', 'year': '2026', 'term': '1', 'type': 'I', 'details': '0'})
+        self.assertIsNone(portal_schedule.ajax_form(TABLE))
+
+    async def test_fetch_posts_the_term_like_the_portal_page(self):
+        seen = []
+        home = '<a href="logout.php">[ Sign out ]</a><a href="?mod=schedule">Course Schedule</a>'
+
+        def respond(request):
+            seen.append(request)
+            if request.method == 'POST':
+                return httpx.Response(200, text=GRID)
+            return httpx.Response(200, text=SHELL if request.url.query == b'mod=schedule' else home)
+        items = await portal_schedule.fetch_schedule({'SID': 'session-test'}, httpx.MockTransport(respond))
+        self.assertEqual([item['course'] for item in items], ['INF 406', 'INF 345'])
+        post = seen[-1]
+        self.assertEqual((post.method, post.url.path, post.url.query), ('POST', '/index.php', b''))
+        body = parse_qs(post.content.decode())
+        self.assertEqual((body['action'], body['year'], body['term']), (['showSchedule'], ['2026'], ['1']))
+        self.assertIn('SID=session-test', post.headers['cookie'])
+
+
 class PersonalWeekApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.env = patch.dict(os.environ, {'WEB_SESSION_SECRET': 'offline-test-session-encryption-key'})
