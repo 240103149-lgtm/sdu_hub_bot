@@ -436,24 +436,37 @@
     return [...lessons, ...deadlines].map(item => ({ ...item, date: item.source === 'moodle' ? item.due.slice(0, 10) : item.date,
       sort: item.source === 'moodle' ? item.due.slice(11, 16) : item.start }));
   }
+  let openDay = null;
   function openCalendarDay(dateKey) {
-    const detail = $('calendar-detail'); detail.replaceChildren(); detail.hidden = false;
+    openDay = dateKey;
+    const detail = $('calendar-detail'); detail.replaceChildren();
     const day = new Date(dateKey + 'T12:00:00Z');
-    detail.append(el('h3', '', day.getUTCDate() + ' ' + t('calendarMonths')[day.getUTCMonth()] + ' ' + day.getUTCFullYear()));
+    const title = el('h3', '', day.getUTCDate() + ' ' + t('calendarMonths')[day.getUTCMonth()] + ' ' + day.getUTCFullYear());
+    title.id = 'calendar-detail-title'; detail.append(title);
     const entries = monthEntries().filter(item => item.date === dateKey).sort((a, b) => a.sort.localeCompare(b.sort));
     if (!entries.length) detail.append(el('p', 'caption', t(['mysdu', 'moodle'].some(source => weekData?.[source]?.status === 'unavailable') ? 'weekSourceError' : 'calendarDayEmpty')));
     entries.forEach(item => {
       const card = el('article', 'lesson' + (item.source === 'moodle' ? ' deadline-lesson' : '') + (item.completed === true ? ' completed-lesson' : ''));
-      card.append(el('span', 'source-label', item.source === 'moodle' ? 'Moodle' : 'MySDU'), el('time', '', item.sort), el('strong', '', item.title || item.course));
-      if (item.title !== item.course) card.append(el('p', '', item.course));
-      if (item.source === 'mysdu') card.append(el('p', '', item.room || t('eventVenue')));
+      const time = item.source === 'mysdu' && item.end ? item.start + '–' + item.end : item.sort;
+      card.append(el('span', 'source-label', item.source === 'moodle' ? 'Moodle' : 'MySDU'), el('time', '', time), el('strong', '', item.title || item.course));
+      if (item.title !== item.course) card.append(el('p', '', item.course + (item.section ? ' · ' + item.section : '')));
+      if (item.source === 'mysdu') card.append(el('p', '', '📍 ' + (item.room || t('eventVenue'))));
       if (item.source === 'moodle') {
         const status = item.completed === true ? 'taskCompleted' : item.completed === false ? 'taskPending' : 'taskUnknown';
         card.append(el('span', 'task-status ' + (item.completed === true ? 'done' : ''), (item.completed === true ? '✓ ' : '') + t(status)));
+        if (/^https:\/\/moodle\.sdu\.edu\.kz\//.test(item.url || '')) {
+          const link = el('a', 'text-button calendar-link', t('calendarOpenMoodle'));
+          link.href = item.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link);
+        }
       }
       detail.append(card);
     });
+    $('close-day').setAttribute('aria-label', t('dismiss'));
+    if (!$('day-dialog').open) { $('day-dialog').showModal(); $('day-dialog').scrollTop = 0; }
   }
+  $('close-day').addEventListener('click', () => $('day-dialog').close());
+  $('day-dialog').addEventListener('click', event => { if (event.target === $('day-dialog')) $('day-dialog').close(); });
+  $('day-dialog').addEventListener('close', () => { openDay = null; });
   function renderWeek() {
     const connections = $('week-accounts'); connections.replaceChildren();
     ['mysdu', 'moodle'].forEach(account => {
@@ -495,7 +508,7 @@
       cell.addEventListener('click', () => openCalendarDay(dateKey)); cells.append(cell);
     }
     while (cells.children.length % 7) cells.append(el('div', 'calendar-day outside'));
-    $('calendar-detail').hidden = true;
+    if (openDay && $('day-dialog').open) openCalendarDay(openDay);
     document.querySelectorAll('[data-task-filter]').forEach(button => { button.setAttribute('aria-pressed', String(button.dataset.taskFilter === taskFilter)); });
   }
   async function loadWeek() {

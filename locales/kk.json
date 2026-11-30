@@ -441,6 +441,7 @@
     "taskCompleted": "Орындалған",
     "taskUnknown": "Мәртебесі белгісіз",
     "calendarDayEmpty": "Бұл күнге сабақ немесе тапсырма жоқ.",
+    "calendarOpenMoodle": "Moodle-де ашу",
     "calendarEntries": "жазба",
     "sourceUnavailable": "{source} уақытша қолжетімсіз. Кейінірек қайталап көріңіз.",
     "oauthStorageRequired": "SDU авторизациясына арналған серверлік сақтау орны бапталмаған. Әкімші Vercel-дегі OAuth storage айнымалыларын қосуы керек.",

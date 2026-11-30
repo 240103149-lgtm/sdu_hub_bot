@@ -441,6 +441,7 @@
     "taskCompleted": "Выполнено",
     "taskUnknown": "Статус неизвестен",
     "calendarDayEmpty": "На этот день нет занятий или заданий.",
+    "calendarOpenMoodle": "Открыть в Moodle",
     "calendarEntries": "записей",
     "sourceUnavailable": "{source} временно недоступен. Попробуйте позже.",
     "oauthStorageRequired": "Серверное хранилище авторизации SDU не настроено. Администратору нужно добавить переменные OAuth storage в Vercel.",
