@@ -122,16 +122,16 @@ def _find_code_form(soup: BeautifulSoup) -> Tag | None:
 def _payload(form: Tag) -> dict[str, str]:
     """Everything the browser would send, e.g. hidden CSRF tokens included."""
     data: dict[str, str] = {}
-    for field in form.find_all("input"):
-        name = field.get("name")
+    for control in form.find_all("input"):
+        name = control.get("name")
         if not name:
             continue
-        kind = (field.get("type") or "text").lower()
+        kind = (control.get("type") or "text").lower()
         if kind in ("button", "image", "file", "reset", "submit"):
             continue
-        if kind in ("checkbox", "radio") and not field.has_attr("checked"):
+        if kind in ("checkbox", "radio") and not control.has_attr("checked"):
             continue
-        data[name] = field.get("value") or ""
+        data[name] = control.get("value") or ""
     submit = form.find(["input", "button"], attrs={"type": "submit"})
     if submit is not None and submit.get("name"):
         data[submit["name"]] = submit.get("value") or ""

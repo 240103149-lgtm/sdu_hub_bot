@@ -4,7 +4,6 @@ os.environ.setdefault('GEMINI_API_KEY', 'offline-test-key')
 os.environ.setdefault('GEMINI_MODEL', 'offline-test-model')
 os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 
-import asyncio
 import inspect
 from pathlib import Path
 from datetime import datetime
@@ -15,7 +14,6 @@ from urllib.parse import parse_qs
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from starlette.requests import Request
 
 import grade
 import main

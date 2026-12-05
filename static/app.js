@@ -136,9 +136,11 @@
         headers: { "Content-Type": "application/json", "X-SDU-Hub": "1" },
         body: JSON.stringify({ message: text, history: history.slice(-10), lang }),
       });
-      const data = await res.json();
+      // A proxy error page (HTML, e.g. a timeout) must not show as a JSON parse error.
+      const data = await res.json().catch(() => ({}));
       if (epoch !== chatEpoch) return;
-      if (!res.ok) throw new Error(data.detail || t("unknownError"));
+      if (!res.ok) throw new Error(typeof data.detail === "string" && data.detail !== "invalid_input" ? data.detail : t("unknownError"));
+      if (typeof data.reply !== "string") throw new Error(t("unknownError"));
       pending.classList.remove("pending");
       renderRich(pending, data.reply);
       if (['mysdu', 'moodle'].includes(data.sign_in)) {
@@ -580,8 +582,13 @@
       const response = await fetch('/api/me/' + activeAccount + (code ? '/code' : '/login'), {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-SDU-Hub': '1' }, body: JSON.stringify(payload)
       });
-      const data = await response.json();
+      // A proxy error page (HTML) is "unavailable", not a JSON parse error for the student.
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
+        if (data.detail === 'account_locked') {
+          const minutes = Math.max(1, Math.ceil(Number(response.headers.get('Retry-After') || 900) / 60));
+          throw new Error(t('accountLocked').replace('{minutes}', minutes));
+        }
         const key = ({ bad_credentials: 'accountBadCredentials', bad_code: 'accountBadCode', session_expired: 'accountExpired', invalid_student_id: 'accountInvalidId', accounts_not_configured: 'accountNotConfigured' })[data.detail] || 'accountUnavailable';
         throw new Error(t(key));
       }

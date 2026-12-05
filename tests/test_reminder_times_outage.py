@@ -7,7 +7,6 @@ os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 import copy
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 

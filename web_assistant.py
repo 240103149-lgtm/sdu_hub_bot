@@ -16,7 +16,6 @@ import campus_events
 import grade
 import i18n
 import moodle
-import portal_schedule
 import rooms
 import service_data
 import web_accounts

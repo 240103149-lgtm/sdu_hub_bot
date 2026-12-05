@@ -42,6 +42,7 @@ from telegram.error import TelegramError
 from telegram.ext import (
     Application,
     ApplicationBuilder,
+    ApplicationHandlerStop,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
@@ -749,7 +750,16 @@ async def on_question(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 async def on_unsupported(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lang = user_lang(update, context)
-    await update.message.reply_text(text("not_text", lang))
+    await update.effective_message.reply_text(text("not_text", lang))
+
+
+async def ignore_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Edited messages and channel posts end here, before any other handler.
+
+    Message filters match edits too, but the handlers read update.message,
+    which is None for an edit: editing an earlier message during a sign-in
+    step crashed that step. An edit is not a new question either."""
+    raise ApplicationHandlerStop
 
 
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -832,6 +842,7 @@ def build_application() -> Application:
     from rooms_bot import register_rooms
     from notifications_bot import register as register_notifications
 
+    app.add_handler(MessageHandler(filters.UpdateType.EDITED | filters.UpdateType.CHANNEL_POSTS, ignore_update), group=-3)
     app.add_handler(TypeHandler(Update, refresh_chat_menu), group=-2)
     register_accounts(app)
     register_events(app)

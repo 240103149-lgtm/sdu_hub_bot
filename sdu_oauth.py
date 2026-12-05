@@ -15,7 +15,7 @@ import time
 from urllib.parse import urlencode
 
 from cryptography.fernet import Fernet
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 import httpx
 
@@ -148,7 +148,8 @@ async def connect(request: Request):
         'code_challenge_method': 'S256'})
     from fastapi.responses import JSONResponse
     response = JSONResponse({'authorization_url': url})
-    response.set_cookie(SID_COOKIE, sid, httponly=True, secure=request.url.scheme == 'https',
+    # Vercel serves HTTPS only, even if the app sees the proxied http:// URL (as web_accounts does).
+    response.set_cookie(SID_COOKIE, sid, httponly=True, secure=bool(os.getenv('VERCEL')) or request.url.scheme == 'https',
                         samesite='lax', path='/api/me', max_age=30 * 86400)
     return response
 

@@ -4,7 +4,6 @@ os.environ.setdefault('GEMINI_API_KEY', 'offline-test-key')
 os.environ.setdefault('GEMINI_MODEL', 'offline-test-model')
 os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 
-import json
 import time
 import unittest
 from unittest.mock import AsyncMock, patch

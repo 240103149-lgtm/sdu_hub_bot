@@ -521,13 +521,19 @@ ask_gemini = ask_ai
 # ---------------------------------------------------------------- answer ----
 
 
+MAX_TURN_LENGTH = 4000  # characters of one earlier message sent back to the model
+
+
 def _as_turn(turn: Any) -> tuple[str, str]:
-    """Accept dicts, pydantic models or anything with .role / .text."""
+    """Accept dicts, pydantic models or anything with .role / .text.
+
+    The website sends its history itself, so one earlier message is cut at
+    MAX_TURN_LENGTH: a forged history can never make a request huge."""
     if isinstance(turn, dict):
         role, text = turn.get("role"), turn.get("text")
     else:
         role, text = getattr(turn, "role", None), getattr(turn, "text", None)
-    return ("user" if role == "user" else "model"), str(text or "").strip()
+    return ("user" if role == "user" else "model"), str(text or "").strip()[:MAX_TURN_LENGTH]
 
 
 # The AI call runs in its own thread so answer() can stop waiting after

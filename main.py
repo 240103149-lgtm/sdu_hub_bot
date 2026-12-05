@@ -23,7 +23,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import bot_store
 import core
@@ -196,7 +196,8 @@ class Message(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str
-    history: list[Message] = []
+    # The page sends its last 10 messages; only core.HISTORY_TURNS are used.
+    history: list[Message] = Field(default_factory=list, max_length=50)
     lang: str = "en"  # interface language: kk, ru or en
 
 
@@ -265,13 +266,20 @@ async def telegram_webhook(
     """Receive updates from Telegram when TELEGRAM_MODE=webhook."""
     if TELEGRAM_MODE != "webhook":
         raise HTTPException(status_code=404, detail="Telegram webhook is disabled")
-    if WEBHOOK_SECRET and x_telegram_bot_api_secret_token != WEBHOOK_SECRET:
+    if WEBHOOK_SECRET and not hmac.compare_digest(
+            (x_telegram_bot_api_secret_token or "").encode(), WEBHOOK_SECRET.encode()):
         raise HTTPException(status_code=403, detail="Bad secret token")
 
     from telegram import Update as TelegramUpdate
 
+    try:
+        payload = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid update") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid update")
     telegram_app = await _get_telegram_app()
-    update = TelegramUpdate.de_json(await request.json(), telegram_app.bot)
+    update = TelegramUpdate.de_json(payload, telegram_app.bot)
     # ConversationHandler requires sequential updates, including webhook requests.
     async with _telegram_update_lock:
         # With Redis (bot_store) the student's settings and linked accounts

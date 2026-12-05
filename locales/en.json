@@ -432,6 +432,7 @@
     "accountSigningIn": "Connecting…",
     "accountVerify": "Verify",
     "accountBadCredentials": "The username or password is incorrect.",
+    "accountLocked": "Too many wrong passwords in a row. Sign-in is locked: try again in {minutes} min.",
     "accountBadCode": "The verification code is incorrect. Please try again.",
     "accountInvalidId": "Enter your 9-digit student number (for example 240103092).",
     "accountNotConfigured": "Account connections are not available yet. Please try again later.",

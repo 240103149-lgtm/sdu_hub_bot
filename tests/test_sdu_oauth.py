@@ -5,7 +5,6 @@ os.environ.setdefault('GEMINI_MODEL', 'offline-test-model')
 os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 import base64
 import hashlib
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -90,7 +89,7 @@ class OAuthTests(IsolatedAsyncioTestCase):
         store = sdu_oauth.Store()
         await store.put('token:' + sdu_oauth.key(sid), {'access_token': 'private', 'expires': time.time() + 30, 'scope': sdu_oauth.SCOPES}, 30)
         async with self.real_client(transport=httpx.ASGITransport(app=main.app), base_url='https://hub.test') as other:
-            other_values = await self.begin(other); other_sid = other.cookies.get(sdu_oauth.SID_COOKIE)
+            await self.begin(other); other_sid = other.cookies.get(sdu_oauth.SID_COOKIE)
             self.assertNotEqual(other_sid, sid)
             self.assertIsNone(await store.get('token:' + sdu_oauth.key(other_sid)))
         await store.put('token:' + sdu_oauth.key(sid), {'access_token': 'expired', 'expires': time.time() - 1}, -1)

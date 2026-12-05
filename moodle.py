@@ -290,9 +290,9 @@ async def _service(client, session, function, args):
         if response.status_code >= 500:
             raise MoodleError("unavailable")
         payload = _json(response)
-        if not isinstance(payload, list) or not payload:
+        if not isinstance(payload, list) or not payload or not isinstance(payload[0], dict):
             raise MoodleError('unexpected_page')
-        error = payload[0].get('exception') if payload[0].get('error') else None
+        error = (payload[0].get('exception') or {}) if payload[0].get('error') else None
         data = payload[0].get('data')
     else:
         raise MoodleError('session_expired')
@@ -300,8 +300,8 @@ async def _service(client, session, function, args):
         raise MoodleError('unavailable')
     if response.status_code in (401, 403):
         raise MoodleError('session_expired')
-    if error:
-        code = str(error.get('errorcode') or '')
+    if error is not None:
+        code = str(error.get('errorcode') or '') if isinstance(error, dict) else ''
         raise MoodleError('session_expired' if code in DEAD_SESSION_CODES else 'unexpected_page')
     return data
 
@@ -322,7 +322,10 @@ async def fetch_month(session: dict, year: int, month: int, transport=None) -> l
                                      {'year': year, 'month': month, 'courseid': 0, 'mini': 0, 'day': 1})
             if not isinstance(payload, dict) or not isinstance(payload.get('weeks'), list):
                 raise MoodleError('unexpected_page')
-            raw = [event for week in payload['weeks'] for day in week.get('days', []) for event in day.get('events', [])]
+            # A changed Moodle answer is "unexpected_page", never a server error.
+            raw = [event for week in payload['weeks'] if isinstance(week, dict)
+                   for day in week.get('days') or [] if isinstance(day, dict)
+                   for event in day.get('events') or []]
             events = {int(event['id']): event for event in raw if isinstance(event, dict) and str(event.get('id', '')).isdigit()}
             result = []
             lookup = {}
@@ -360,7 +363,10 @@ async def fetch_month(session: dict, year: int, month: int, transport=None) -> l
                 try:
                     records = await _service(client, session, 'core_completion_get_activities_completion_status',
                                              {'courseid': course_id, 'userid': user_id})
-                    for status in records.get('statuses', []):
+                    statuses = records.get('statuses') if isinstance(records, dict) else None
+                    for status in statuses if isinstance(statuses, list) else []:
+                        if not isinstance(status, dict):
+                            continue
                         if str(status.get('tracking', '')) in ('1', '2') and str(status.get('state', '')) in ('0', '1', '2', '3') and str(status.get('cmid', '')).isdigit():
                             completion[(course_id, int(status['cmid']))] = int(status['state']) != 0
                 except MoodleError as exc:
@@ -373,3 +379,5 @@ async def fetch_month(session: dict, year: int, month: int, transport=None) -> l
             return sorted(result, key=lambda item: item.due)
         except httpx.HTTPError as exc:
             raise MoodleError('unavailable') from exc
+        except (AttributeError, TypeError, KeyError):
+            raise MoodleError('unexpected_page') from None

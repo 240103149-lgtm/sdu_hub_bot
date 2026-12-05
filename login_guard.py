@@ -9,7 +9,9 @@ and Moodle (/deadline) sign-ins.
 
 Failures are counted per account (student number / Moodle username), not per
 Telegram user, so trying one account from several chats does not help. They
-live in bot_data, which the bot's persistence keeps across restarts.
+live in bot_data, which the bot's persistence keeps across restarts, and,
+when Redis is configured, also in Redis (the *_shared functions), so every
+Vercel instance and the website's own sign-in see the same lock.
 """
 from __future__ import annotations
 
@@ -59,6 +61,73 @@ def record_failure(bot_data: dict, system: str, account: str, now: float | None 
 
 def record_success(bot_data: dict, system: str, account: str) -> None:
     _table(bot_data).pop(_key(system, account), None)
+
+
+# --------------------------------------------- shared across instances ----
+#
+# bot_data lives in the memory of one process. On Vercel every instance has
+# its own, and the website has none, so with Redis (bot_store) the count and
+# the lock are also kept there: the bot on any instance and the website's
+# sign-in then share one lock per account. Keys hold a hash of the account,
+# never the student number itself. Without Redis, or when it cannot be
+# reached, the in-memory table alone decides, as before.
+
+def _redis_keys(system: str, account: str) -> tuple[str, str]:
+    import hashlib
+
+    import bot_store
+
+    digest = hashlib.sha256(_key(system, account).encode()).hexdigest()
+    return bot_store.PREFIX + "signin:fail:" + digest, bot_store.PREFIX + "signin:lock:" + digest
+
+
+async def locked_for_shared(table: dict, system: str, account: str) -> float:
+    """locked_for(), also counting a lock set by another instance or the website."""
+    import bot_store
+
+    local = locked_for(table, system, account)
+    store = bot_store.current()
+    if store is None:
+        return local
+    try:
+        remaining = await store.command("TTL", _redis_keys(system, account)[1])
+    except bot_store.StoreError:
+        return local
+    return max(local, float(remaining)) if isinstance(remaining, int) and remaining > 0 else local
+
+
+async def record_failure_shared(table: dict, system: str, account: str) -> int:
+    """record_failure(), with the count shared through Redis. Attempts left; 0 = locked."""
+    import bot_store
+
+    left = record_failure(table, system, account)
+    store = bot_store.current()
+    if store is None:
+        return left
+    fail_key, lock_key = _redis_keys(system, account)
+    try:
+        count = (await store.pipeline([["INCR", fail_key], ["EXPIRE", fail_key, int(LOCK_SECONDS)]]))[0]
+        left = min(left, max(0, MAX_FAILURES - int(count)))
+        if left == 0:
+            await store.pipeline([["SET", lock_key, "1", "EX", max(1, int(LOCK_SECONDS))], ["DEL", fail_key]])
+    except (bot_store.StoreError, TypeError, ValueError):
+        return left
+    if left == 0:  # locked by the shared count: this instance knows it too
+        _table(table)[_key(system, account)] = {"count": 0, "until": time.time() + LOCK_SECONDS}
+    return left
+
+
+async def record_success_shared(table: dict, system: str, account: str) -> None:
+    import bot_store
+
+    record_success(table, system, account)
+    store = bot_store.current()
+    if store is None:
+        return
+    try:
+        await store.command("DEL", _redis_keys(system, account)[0])
+    except bot_store.StoreError:
+        pass
 
 
 def locked_text(lang: str, seconds: float) -> str:

@@ -36,8 +36,6 @@ from telegram.ext import (
     CommandHandler,
     ContextTypes,
     ConversationHandler,
-    MessageHandler,
-    filters,
 )
 
 import core
@@ -260,7 +258,7 @@ async def on_username(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         await update.effective_message.reply_text(t("invalid_user", lang))
         return ASK_USER
 
-    locked = login_guard.locked_for(context.bot_data, "moodle", value)
+    locked = await login_guard.locked_for_shared(context.bot_data, "moodle", value)
     if locked:  # US7: no password is asked for, and Moodle is not contacted
         _close_flow(update.effective_user.id, context)
         await update.effective_message.reply_text(login_guard.locked_text(lang, locked))
@@ -283,7 +281,7 @@ async def on_password(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         await context.bot.send_message(chat_id, t("session_lost", lang))
         return ConversationHandler.END
 
-    locked = login_guard.locked_for(context.bot_data, "moodle", username)
+    locked = await login_guard.locked_for_shared(context.bot_data, "moodle", username)
     if locked:
         _close_flow(user_id, context)
         await context.bot.send_message(chat_id, login_guard.locked_text(lang, locked))
@@ -300,7 +298,7 @@ async def on_password(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         if exc.key == "bad_credentials":
             # US7: count it. Until the account locks, the student types the
             # password again right here - no command, nothing for the AI chat.
-            left = login_guard.record_failure(context.bot_data, "moodle", username)
+            left = await login_guard.record_failure_shared(context.bot_data, "moodle", username)
             if left:
                 context.user_data["deadline_user"] = username
                 retry = f"{t('wrong_credentials', lang)} {login_guard.attempts_text(lang, left)}\n{t('retry_password', lang)}"
@@ -321,7 +319,7 @@ async def on_password(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         typing.cancel()
         password = ""  # never kept longer than this request
 
-    login_guard.record_success(context.bot_data, "moodle", username)
+    await login_guard.record_success_shared(context.bot_data, "moodle", username)
     login_guard.note_signed_in(context.user_data)
     context.user_data["moodle"] = session
     context.user_data.get("reminders_sent", {}).pop("moodle:expired", None)

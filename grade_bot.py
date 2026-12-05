@@ -37,8 +37,6 @@ from telegram.ext import (
     CommandHandler,
     ContextTypes,
     ConversationHandler,
-    MessageHandler,
-    filters,
 )
 
 import core
@@ -156,7 +154,7 @@ async def on_student_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
         await update.effective_message.reply_text(t("invalid_id", lang))
         return ASK_ID
 
-    locked = login_guard.locked_for(context.bot_data, "portal", value)
+    locked = await login_guard.locked_for_shared(context.bot_data, "portal", value)
     if locked:  # US7: no password is asked for, and the portal is not contacted
         await update.effective_message.reply_text(login_guard.locked_text(lang, locked))
         return ConversationHandler.END
@@ -182,7 +180,7 @@ async def on_password(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         await context.bot.send_message(update.effective_chat.id, t("session_lost", lang))
         return ConversationHandler.END
 
-    locked = login_guard.locked_for(context.bot_data, "portal", student_id)
+    locked = await login_guard.locked_for_shared(context.bot_data, "portal", student_id)
     if locked:
         await context.bot.send_message(update.effective_chat.id, login_guard.locked_text(lang, locked))
         return ConversationHandler.END
@@ -200,7 +198,7 @@ async def on_password(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
             # US7: every wrong password counts. Until the account locks, the
             # student simply types the password again here - no command needed,
             # and a retyped password can never land in the AI chat.
-            left = login_guard.record_failure(context.bot_data, "portal", student_id)
+            left = await login_guard.record_failure_shared(context.bot_data, "portal", student_id)
             if left:
                 context.user_data["grade_sid"] = student_id
                 text = f"{t('wrong_credentials', lang)} {login_guard.attempts_text(lang, left)}\n{t('retry_password', lang)}"
@@ -227,7 +225,7 @@ async def on_password(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         password = ""  # never kept longer than this request
 
     login_guard.log_timing("portal", "password check", time.monotonic() - started)
-    login_guard.record_success(context.bot_data, "portal", student_id)
+    await login_guard.record_success_shared(context.bot_data, "portal", student_id)
     if needs_code:
         PENDING[user_id] = _Pending(login=login, student_id=student_id)
         await status.edit_text(t("ask_code", lang))

@@ -114,6 +114,36 @@ def _pending(login) -> dict:
     return {"cookies": login.cookies(), "form": serialized, "url": login._code_url}
 
 
+# US7 on the website too: wrong passwords per account, shared with the bot's
+# sign-in through Redis (login_guard.*_shared). Without Redis this table is
+# the instance's own.
+_FAILURES: dict = {}
+
+
+async def check_not_locked(system: str, account: str) -> None:
+    """429 while the account's sign-in is locked; MySDU/Moodle are not contacted."""
+    import login_guard
+
+    seconds = await login_guard.locked_for_shared(_FAILURES, system, account)
+    if seconds:
+        raise HTTPException(429, detail="account_locked", headers={"Retry-After": str(max(1, int(seconds)))})
+
+
+async def bad_password(system: str, account: str) -> HTTPException:
+    """Count one wrong password; the error to send (locked once none are left)."""
+    import login_guard
+
+    if await login_guard.record_failure_shared(_FAILURES, system, account):
+        return HTTPException(401, detail="bad_credentials")
+    return HTTPException(429, detail="account_locked", headers={"Retry-After": str(int(login_guard.LOCK_SECONDS))})
+
+
+async def good_password(system: str, account: str) -> None:
+    import login_guard
+
+    await login_guard.record_success_shared(_FAILURES, system, account)
+
+
 def remember_student(response: Response, request: Request, student_id: str | None, cookies: dict):
     """The MySDU session, and (for the saved timetable) which student it is."""
     session = {"cookies": cookies}
@@ -129,9 +159,16 @@ async def portal_login(body: Credentials, request: Request, response: Response):
     _cipher()  # Fail before sending credentials if sessions cannot be retained.
     if not core.valid_student_id(body.username):
         raise HTTPException(422, detail="invalid_student_id")
+    await check_not_locked("portal", body.username.strip())
     login = grade.PortalLogin()
     try:
-        needs_code = await login.submit_credentials(body.username.strip(), body.password.get_secret_value())
+        try:
+            needs_code = await login.submit_credentials(body.username.strip(), body.password.get_secret_value())
+        except grade.PortalError as exc:
+            if exc.key == "bad_credentials":
+                raise await bad_password("portal", body.username.strip()) from None
+            raise
+        await good_password("portal", body.username.strip())
         if needs_code:
             write_session(response, request, "pending", {**_pending(login), "student_id": body.username.strip()})
             return {"status": "code_required"}
@@ -175,12 +212,16 @@ async def moodle_login(body: Credentials, request: Request, response: Response):
     _cipher()
     if not core.valid_student_id(body.username):  # the Moodle username is the student number
         raise HTTPException(422, detail="invalid_student_id")
+    await check_not_locked("moodle", body.username.strip())
     try:
         session = await moodle.login(body.username.strip(), body.password.get_secret_value())
-        write_session(response, request, "moodle", session)
-        return {"status": "connected"}
     except moodle.MoodleError as exc:
-        raise HTTPException(401 if exc.key == "bad_credentials" else 502, detail=exc.key) from None
+        if exc.key == "bad_credentials":
+            raise await bad_password("moodle", body.username.strip()) from None
+        raise HTTPException(502, detail=exc.key) from None
+    await good_password("moodle", body.username.strip())
+    write_session(response, request, "moodle", session)
+    return {"status": "connected"}
 
 
 TELEGRAM_AUTH_MAX_AGE = 3600  # seconds; Telegram signs initData when the mini app opens

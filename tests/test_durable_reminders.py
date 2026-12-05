@@ -8,15 +8,12 @@ os.environ.setdefault('GEMINI_API_KEY', 'offline-test-key')
 os.environ.setdefault('GEMINI_MODEL', 'offline-test-model')
 os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 
-import asyncio
 import copy
 import fnmatch
 import json
-import time
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -41,6 +38,7 @@ class FakeRedis:
 
     def __init__(self):
         self.values, self.sets, self.commands, self.down = {}, {}, [], False
+        self.ttls = {}  # seconds, as set by EX / EXPIRE (time does not pass here)
 
     def run(self, command):
         name, *args = command
@@ -50,14 +48,30 @@ class FakeRedis:
             return self.values.get(args[0])
         if name == 'SET':
             key, value, *options = args
-            if 'NX' in [option.upper() for option in options] and key in self.values:
+            upper = [option.upper() for option in options]
+            if 'NX' in upper and key in self.values:
                 return None
             self.values[key] = value
+            self.ttls.pop(key, None)
+            if 'EX' in upper:
+                self.ttls[key] = int(options[upper.index('EX') + 1])
             return 'OK'
         if name == 'MGET':
             return [self.values.get(key) for key in args]
         if name == 'DEL':
+            for key in args:
+                self.ttls.pop(key, None)
             return sum(self.values.pop(key, None) is not None for key in args)
+        if name == 'INCR':
+            self.values[args[0]] = str(int(self.values.get(args[0], 0)) + 1)
+            return int(self.values[args[0]])
+        if name == 'EXPIRE':
+            if args[0] not in self.values:
+                return 0
+            self.ttls[args[0]] = int(args[1])
+            return 1
+        if name == 'TTL':
+            return -2 if args[0] not in self.values else self.ttls.get(args[0], -1)
         if name == 'SADD':
             members = self.sets.setdefault(args[0], set())
             before = len(members)
