@@ -539,8 +539,6 @@
     "mapFloorN": "Floor {floor}",
     "mapBlock": "Block {block}",
     "mapBarrel": "lecture hall “{name}”",
-    "mapApprox": "Floors 2 and 3 are approximate.",
-    "mapApproxRooms": "Room positions here are approximate.",
     "mapZoomIn": "Zoom in",
     "mapZoomOut": "Zoom out",
     "mapFit": "Whole building",

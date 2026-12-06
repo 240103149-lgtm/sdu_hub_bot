@@ -74,7 +74,7 @@
       const pts = pairs(item.p);
       if (pts.length < 3) return;
       shapes[f].push({ id: 's' + serial++, floor: f, k: item.k, b: item.b, n: item.n || null, pl: item.pl || null,
-        ap: !!item.ap, pts, c: centroid(pts), bb: bounds(pts) });
+        pts, c: centroid(pts), bb: bounds(pts) });
     });
   });
   // The round lecture halls ("бочки"): A1 is D117 on floor 1, A2 is D218 on floor 2.
@@ -420,7 +420,6 @@
       button.tabIndex = on ? 0 : -1;
     });
     root.querySelector('.map-rail').style.setProperty('--floor-index', String(FLOORS.length - FLOORS.indexOf(floor) - 1));
-    root.querySelector('.map-approx').hidden = floor === '1';
     render();
   }
 
@@ -498,8 +497,6 @@
     const state = freeState(s ? s.n : selected.code);
     if (state) add('p', 'map-sheet-status ' + (state.free ? 'is-free' : 'is-busy'), state.text);
     if (selected.code && !s) add('p', 'map-sheet-note', t('mapNotOnPlan').replace('{block}', block).replace('{floor}', level));
-    else if (level !== '1') add('p', 'map-sheet-note', t('mapApprox'));
-    else if (s && s.ap) add('p', 'map-sheet-note', t('mapApproxRooms'));
     setSheet(true);
   }
   // On phones the open card spans the bottom, where the zoom buttons are: the CSS hides them meanwhile.

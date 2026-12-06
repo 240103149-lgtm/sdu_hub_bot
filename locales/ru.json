@@ -539,8 +539,6 @@
     "mapFloorN": "{floor} этаж",
     "mapBlock": "Блок {block}",
     "mapBarrel": "лекционный зал «{name}»",
-    "mapApprox": "2 и 3 этажи показаны примерно.",
-    "mapApproxRooms": "Расположение аудиторий здесь примерное.",
     "mapZoomIn": "Приблизить",
     "mapZoomOut": "Отдалить",
     "mapFit": "Всё здание",

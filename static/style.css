@@ -482,7 +482,6 @@ body[data-view="map"] footer { display: none; }
 .map-rail-knob { position: absolute; left: 5px; top: 5px; width: 44px; height: 44px; border-radius: 50%; background: var(--primary); box-shadow: 0 4px 14px rgba(0, 0, 0, .3); transform: translateY(calc(var(--floor-index) * 48px)); transition: transform .45s cubic-bezier(.3, 1.35, .4, 1); }
 .map-floor { position: relative; z-index: 1; width: 44px; height: 44px; border-radius: 50%; font-size: 17px; font-weight: 700; color: var(--ink-2); transition: color .3s; }
 .map-floor[aria-checked="true"] { color: var(--primary-ink); }
-.map-approx { right: 16px; top: calc(50% + 92px); max-width: 150px; padding: 8px 12px; border-radius: 16px; font-size: 12px; line-height: 1.35; color: var(--ink-2); text-align: center; }
 .map-zoom { right: 16px; bottom: calc(var(--bottom-space) + 22px); display: flex; flex-direction: column; padding: 4px; border-radius: 999px; }
 .map-zoom button { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; color: var(--ink); }
 .map-zoom button:hover:not(:disabled) { background: var(--lens); }
@@ -532,7 +531,6 @@ body[data-view="map"] footer { display: none; }
   .chat-shell { margin-inline: 20px; }
   .map-rail { right: 12px; }
   .map-zoom { right: 12px; }
-  .map-approx { right: 12px; }
 }
 @media (max-width: 640px) {
   .wrap { padding-inline: 20px; }
@@ -597,10 +595,9 @@ body[data-view="map"] footer { display: none; }
   .map-top { top: calc(var(--top-space) + 2px); width: calc(100% - 24px); }
   .map-search { height: 48px; }
   .map-rail { top: calc(var(--top-space) + 120px); transform: none; }
-  .map-approx { top: calc(var(--top-space) + 280px); max-width: 110px; }
   .map-sheet { width: calc(100% - 24px); bottom: calc(var(--bottom-space) + 10px); }
   .map-zoom { bottom: calc(var(--bottom-space) + 12px); flex-direction: column; }
-  .map-root.has-sheet .map-zoom, .map-root.has-sheet .map-approx { display: none; }
+  .map-root.has-sheet .map-zoom { display: none; }
 }
 @media (max-width: 760px) {
   .account-connections { grid-template-columns: 1fr; }

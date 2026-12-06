@@ -60,7 +60,7 @@ class PlanDataTests(unittest.TestCase):
             wing_i = [item for item in items if item.get('n', '').startswith('I')]
             wing_h = [item for item in items if item.get('n', '').startswith('H')]
             self.assertGreater(box(wing_i)[0], box(wing_h)[1], floor)
-            self.assertTrue(all(item.get('ap') for item in wing_i))  # shown as approximate
+            self.assertTrue(all(item.get('ap') for item in wing_i))  # marked in the data, to be checked later
             outline = self.plan['outline']
             self.assertGreaterEqual(max(outline[0::2]), box(wing_i)[1])  # inside the building
             self.assertLessEqual(max(outline[0::2]), self.plan['w'])
@@ -135,6 +135,7 @@ class MapPageTests(unittest.IsolatedAsyncioTestCase):
         for name in ('map.js', 'map-plan.js'):
             self.assertEqual((await self.client.get('/static/' + name)).status_code, 200)
         self.assertNotIn('vrmir3d', page)  # no link to the 3D tour
+        self.assertNotIn('map-approx', page)  # the map shows its rooms without an "approximate" note
         for name in ('map.js', 'map-plan.js'):
             self.assertNotIn('vrmir3d', (STATIC / name).read_text(encoding='utf-8'), name)
 
