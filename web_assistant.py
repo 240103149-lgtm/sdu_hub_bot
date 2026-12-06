@@ -92,7 +92,7 @@ class WebToolbox:
             linked = self.moodle if account == 'moodle' else self.portal
             return assistant.ToolResult({'already_signed_in': True, 'account': account}) if linked else assistant.ToolResult({}, auth=account)
         if name == 'get_academic_calendar':
-            if self.portal and self.portal.get('mode') != 'oauth':
+            if self.portal and self.portal.get('mode') != 'oauth' and not self.portal.get('demo'):
                 try:
                     calendar = await academic_calendar.fetch_calendar(self.portal.get('cookies') or {})
                     now = datetime.now(rooms.CAMPUS_TZ).replace(tzinfo=None)
@@ -123,7 +123,8 @@ class WebToolbox:
         if name == 'get_my_deadlines':
             if not self.moodle:
                 return assistant.ToolResult({}, auth='moodle')
-            items = await moodle.fetch_deadlines(self.moodle)
+            import demo_account
+            items = demo_account.deadlines() if demo_account.is_demo(self.moodle) else await moodle.fetch_deadlines(self.moodle)
             return assistant.ToolResult({'deadlines': [
                 {'course': item.course, 'title': item.title,
                  'due': datetime.fromtimestamp(item.due, rooms.CAMPUS_TZ).isoformat()}

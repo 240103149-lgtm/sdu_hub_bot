@@ -1,7 +1,10 @@
 """Website account sessions and the authenticated My week API.
 
 Sessions use encrypted, HttpOnly cookies so Vercel cold starts do not erase
-them. Passwords and OTPs are never retained or returned to the browser.
+them. Passwords and OTPs are never returned to the browser. A password is kept
+only when the student ticks "Remember me", and then only encrypted with a key
+that lives in their own browser (vault.py), so the team cannot read it.
+The test account (demo_account.py) never contacts MySDU or Moodle.
 """
 from __future__ import annotations
 
@@ -22,11 +25,13 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
 import core
+import demo_account
 import grade
 import moodle
 import portal_schedule
 import rooms
 import saved_schedule
+import vault
 
 router = APIRouter(prefix="/api/me")
 SESSION_TTL = 8 * 3600
@@ -44,7 +49,7 @@ def _cipher() -> Fernet:
 
 
 def _ttl(account: str) -> int:
-    return {"pending": PENDING_TTL, "student": STUDENT_TTL}.get(account, SESSION_TTL)
+    return {"pending": PENDING_TTL, "student": STUDENT_TTL, "vault": vault.TTL}.get(account, SESSION_TTL)
 
 
 def read_session(request: Request, account: str) -> dict:
@@ -85,6 +90,7 @@ def same_origin(request: Request):
 class Credentials(BaseModel):
     username: str = Field(min_length=1, max_length=80)
     password: SecretStr = Field(min_length=1, max_length=1024)
+    remember: bool = False  # "Remember me on this device" (vault.py)
 
 
 class Code(BaseModel):
@@ -153,6 +159,100 @@ def remember_student(response: Response, request: Request, student_id: str | Non
     write_session(response, request, "mysdu", session)
 
 
+# ------------------------------------------------- remembered sign-ins ----
+
+def _device(request: Request) -> dict | None:
+    device = read_session(request, "vault")
+    return device if vault.valid(device) else None
+
+
+async def remember_login(request: Request, response: Response, account: str, username: str, password: str) -> bool:
+    """Keep the password for this browser only (vault.py); True if it was kept."""
+    device = _device(request) or vault.new_device()
+    if not await vault.save(device, account, username, password):
+        return False
+    write_session(response, request, "vault", device)
+    return True
+
+
+async def forget_login(request: Request, account: str | None = None) -> None:
+    await vault.forget(_device(request), account)
+
+
+async def restore_mysdu(request: Request, response: Response) -> tuple[dict, str | None]:
+    """Sign in to MySDU again with the remembered password: (session, problem).
+
+    problem: None, "code_required" (MySDU e-mailed a code: the site asks only
+    for it), "expired" (the password changed: forgotten) or "unavailable"."""
+    device = _device(request)
+    if device is None:
+        return {}, None
+    if read_session(request, "pending"):
+        return {}, "code_required"  # a code was already sent; do not send another
+    remembered = await vault.load(device, "mysdu")
+    if not remembered:
+        return {}, None
+    username, password = remembered
+    login = grade.PortalLogin()
+    try:
+        if await login.submit_credentials(username, password):
+            write_session(response, request, "pending", {**_pending(login), "student_id": username})
+            return {}, "code_required"
+        cookies = login.cookies()
+        if not cookies:
+            return {}, "unavailable"
+        remember_student(response, request, username, cookies)
+        await vault.save(device, "mysdu", username, password)  # another 180 days
+        return {"cookies": cookies, "student_id": username}, None
+    except grade.PortalError as exc:
+        if exc.key == "bad_credentials":
+            await vault.forget(device, "mysdu")
+            return {}, "expired"
+        return {}, "unavailable"
+    except HTTPException:
+        return {}, "unavailable"
+    finally:
+        await login.close()
+
+
+async def restore_moodle(request: Request, response: Response) -> dict:
+    """Sign in to Moodle again with the remembered password, or {}."""
+    device = _device(request)
+    remembered = await vault.load(device, "moodle") if device else None
+    if not remembered:
+        return {}
+    try:
+        session = await moodle.login(*remembered)
+    except moodle.MoodleError as exc:
+        if exc.key == "bad_credentials":
+            await vault.forget(device, "moodle")
+        return {}
+    write_session(response, request, "moodle", session)
+    await vault.save(device, "moodle", *remembered)
+    return session
+
+
+async def _keep_or_forget(request: Request, response: Response, account: str, body: Credentials) -> bool:
+    if body.remember:
+        return await remember_login(request, response, account, body.username.strip(), body.password.get_secret_value())
+    await forget_login(request, account)
+    return False
+
+
+async def _demo_sign_in(body: Credentials, request: Request, response: Response, account: str) -> dict | None:
+    """The test account: a sample-data session, nothing sent to MySDU or Moodle."""
+    if not demo_account.is_demo_id(body.username):
+        return None
+    system = "portal" if account == "mysdu" else "moodle"
+    if not demo_account.matches(body.username, body.password.get_secret_value()):
+        raise await bad_password(system, body.username.strip())
+    await good_password(system, body.username.strip())
+    write_session(response, request, account, demo_account.session())
+    if account == "mysdu":
+        clear_session(response, "pending")
+    return {"status": "connected", "demo": True}
+
+
 @router.post("/mysdu/login")
 async def portal_login(body: Credentials, request: Request, response: Response):
     same_origin(request)
@@ -160,6 +260,9 @@ async def portal_login(body: Credentials, request: Request, response: Response):
     if not core.valid_student_id(body.username):
         raise HTTPException(422, detail="invalid_student_id")
     await check_not_locked("portal", body.username.strip())
+    demo = await _demo_sign_in(body, request, response, "mysdu")
+    if demo:
+        return demo
     login = grade.PortalLogin()
     try:
         try:
@@ -169,15 +272,16 @@ async def portal_login(body: Credentials, request: Request, response: Response):
                 raise await bad_password("portal", body.username.strip()) from None
             raise
         await good_password("portal", body.username.strip())
+        remembered = await _keep_or_forget(request, response, "mysdu", body)
         if needs_code:
             write_session(response, request, "pending", {**_pending(login), "student_id": body.username.strip()})
-            return {"status": "code_required"}
+            return {"status": "code_required", **({"remembered": True} if remembered else {})}
         cookies = login.cookies()
         if not cookies:
             raise grade.PortalError("unexpected_page")
         remember_student(response, request, body.username.strip(), cookies)
         clear_session(response, "pending")
-        return {"status": "connected"}
+        return {"status": "connected", **({"remembered": True} if remembered else {})}
     except grade.PortalError as exc:
         raise HTTPException(401 if exc.key == "bad_credentials" else 502, detail=exc.key) from None
     finally:
@@ -213,6 +317,9 @@ async def moodle_login(body: Credentials, request: Request, response: Response):
     if not core.valid_student_id(body.username):  # the Moodle username is the student number
         raise HTTPException(422, detail="invalid_student_id")
     await check_not_locked("moodle", body.username.strip())
+    demo = await _demo_sign_in(body, request, response, "moodle")
+    if demo:
+        return demo
     try:
         session = await moodle.login(body.username.strip(), body.password.get_secret_value())
     except moodle.MoodleError as exc:
@@ -221,7 +328,8 @@ async def moodle_login(body: Credentials, request: Request, response: Response):
         raise HTTPException(502, detail=exc.key) from None
     await good_password("moodle", body.username.strip())
     write_session(response, request, "moodle", session)
-    return {"status": "connected"}
+    remembered = await _keep_or_forget(request, response, "moodle", body)
+    return {"status": "connected", **({"remembered": True} if remembered else {})}
 
 
 TELEGRAM_AUTH_MAX_AGE = 3600  # seconds; Telegram signs initData when the mini app opens
@@ -277,6 +385,8 @@ async def telegram_sign_in(body: TelegramAuth, request: Request, response: Respo
         record = await store.load_user(user_id) or {}
     except bot_store.StoreError:
         raise HTTPException(502, detail="bot_state_unavailable") from None
+    # The help desk answers a website message from the mini app in the bot.
+    write_session(response, request, "telegram", {"user_id": user_id})
     # A sign-in made on the site itself is kept; only missing ones come from the bot.
     linked = {"mysdu": bool(read_session(request, "mysdu")), "moodle": bool(read_session(request, "moodle"))}
     portal = record.get("portal")
@@ -294,6 +404,7 @@ async def telegram_sign_in(body: TelegramAuth, request: Request, response: Respo
 async def disconnect(body: Disconnect, request: Request, response: Response):
     same_origin(request)
     clear_session(response, body.account)
+    await forget_login(request, body.account)
     if body.account == "mysdu":
         student = read_session(request, "student").get("student_id") or read_session(request, "mysdu").get("student_id")
         await saved_schedule.forget(student)
@@ -320,7 +431,7 @@ async def my_week(request: Request, response: Response, week: date | None = None
         if not portal:
             return {"status": "disconnected", "items": []}
         try:
-            items = await portal_schedule.fetch_schedule(portal.get("cookies") or {})
+            items = await portal_classes(portal)
             dated = [{**item, "date": (first + timedelta(days=rooms.DAYS.index(item["day"]))).isoformat()} for item in items
                      if teaching_day(first + timedelta(days=rooms.DAYS.index(item["day"])))]
             return {"status": "ready", "items": dated, "synced_at": datetime.now(rooms.CAMPUS_TZ).isoformat()}
@@ -334,7 +445,8 @@ async def my_week(request: Request, response: Response, week: date | None = None
         if not linked_moodle:
             return {"status": "disconnected", "items": []}
         try:
-            items = await moodle.fetch_deadlines(linked_moodle, window=(int(start.timestamp()), int(finish.timestamp()) - 1))
+            items = (demo_account.deadlines() if demo_account.is_demo(linked_moodle) else
+                     await moodle.fetch_deadlines(linked_moodle, window=(int(start.timestamp()), int(finish.timestamp()) - 1)))
             return {"status": "ready", "synced_at": datetime.now(rooms.CAMPUS_TZ).isoformat(), "items": [
                 {"course": item.course, "title": item.title,
                  "due": datetime.fromtimestamp(item.due, rooms.CAMPUS_TZ).isoformat(), "source": "moodle"}
@@ -369,6 +481,8 @@ async def portal_session(request):
 
 
 async def portal_classes(session):
+    if demo_account.is_demo(session):
+        return demo_account.timetable()
     if session.get('mode') == 'oauth':
         import sdu_oauth
         return await sdu_oauth.schedule(session)
@@ -376,6 +490,8 @@ async def portal_classes(session):
 
 
 async def portal_grades(session):
+    if demo_account.is_demo(session):
+        return demo_account.transcript()
     if session.get('mode') == 'oauth':
         import sdu_oauth
         return await sdu_oauth.transcript(session)
@@ -415,12 +531,23 @@ async def my_month(request: Request, response: Response, month: date | None = No
         student = portal.get('student_id') or read_session(request, 'student').get('student_id')
         try:
             if not portal:
+                # "Remember me": sign in again with the password kept for this browser.
+                portal, problem = await restore_mysdu(request, response)
+                student = portal.get('student_id') or student
+                if problem:
+                    reason = {'code_required': 'two_factor_required', 'expired': 'session_expired'}.get(problem, 'unavailable')
+                    status = {'code_required': 'code_required', 'expired': 'expired'}.get(problem, 'unavailable')
+                    return await saved_copy({'status': status, 'error': reason, 'items': [], 'remembered': problem == 'code_required'}, student)
+            if not portal:
                 if student:  # signed out by an expired session, not by the student
                     return await saved_copy({'status': 'expired', 'error': 'session_expired', 'items': []}, student)
                 return {'status': 'disconnected', 'items': []}
             rows = await portal_classes(portal)
+            if demo_account.is_demo(portal):
+                return {'status': 'ready', 'demo': True, 'items': dated(rows), 'synced_at': datetime.now(rooms.CAMPUS_TZ).isoformat()}
             await saved_schedule.save(student, rows)
-            return {'status': 'ready', 'items': dated(rows), 'synced_at': datetime.now(rooms.CAMPUS_TZ).isoformat()}
+            return {'status': 'ready', 'items': dated(rows), 'synced_at': datetime.now(rooms.CAMPUS_TZ).isoformat(),
+                    'remembered': bool(await vault.load(_device(request), 'mysdu'))}
         except (grade.PortalError, HTTPException) as exc:
             reason = exc.key if isinstance(exc, grade.PortalError) else str(exc.detail)
             if reason == 'session_expired':
@@ -429,10 +556,14 @@ async def my_month(request: Request, response: Response, month: date | None = No
             return await saved_copy({'status': status, 'error': reason, 'items': []}, student)
 
     async def tasks():
+        nonlocal linked_moodle
+        if not linked_moodle:
+            linked_moodle = await restore_moodle(request, response)
         if not linked_moodle:
             return {'status': 'disconnected', 'items': []}
         try:
-            rows = await moodle.fetch_month(linked_moodle, first.year, first.month)
+            demo = demo_account.is_demo(linked_moodle)
+            rows = demo_account.month(first.year, first.month) if demo else await moodle.fetch_month(linked_moodle, first.year, first.month)
             items = []
             for row in rows:
                 due = datetime.fromtimestamp(row.due, rooms.CAMPUS_TZ)
@@ -440,7 +571,9 @@ async def my_month(request: Request, response: Response, month: date | None = No
                     items.append({'id': row.event_id, 'course': row.course, 'title': row.title,
                                   'due': due.isoformat(), 'source': 'moodle', 'kind': row.kind,
                                   'completed': row.completed, 'url': row.url})
-            return {'status': 'ready', 'items': items, 'synced_at': datetime.now(rooms.CAMPUS_TZ).isoformat()}
+            remembered = False if demo else bool(await vault.load(_device(request), 'moodle'))
+            return {'status': 'ready', 'items': items, 'synced_at': datetime.now(rooms.CAMPUS_TZ).isoformat(),
+                    'demo': demo, 'remembered': remembered}
         except moodle.MoodleError as exc:
             if exc.key == 'session_expired':
                 clear_session(response, 'moodle')

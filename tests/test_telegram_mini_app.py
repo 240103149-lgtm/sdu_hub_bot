@@ -94,7 +94,8 @@ class MiniAppSignInTests(unittest.IsolatedAsyncioTestCase):
         self.store.load_user.return_value = None
         response = await self.sign_in(init_data())
         self.assertEqual(response.json(), {'mysdu': False, 'moodle': False})
-        self.assertFalse(response.headers.get_list('set-cookie'))
+        # Only the Telegram user (for answers from the help desk), no account session.
+        self.assertEqual([cookie.split('=', 1)[0] for cookie in response.headers.get_list('set-cookie')], ['sdu_web_telegram'])
 
     async def test_site_sign_in_is_kept(self):
         token = web_accounts._cipher().encrypt(json.dumps({'account': 'mysdu', 'session': {'cookies': {'PHPSESSID': 'site'}}}).encode()).decode()

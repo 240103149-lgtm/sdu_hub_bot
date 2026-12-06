@@ -101,6 +101,7 @@ COMMAND_LABELS: dict[str, list[tuple[str, str]]] = {
 # gets its menu set again once, on its next update (refresh_chat_menu).
 MENU_VERSION = 3
 REVIEW_LABEL: dict[str, str] = {lang: labels["review"] for lang, labels in i18n.by_lang("commands").items()}
+ADMIN_LABEL: dict[str, str] = {lang: labels["admin"] for lang, labels in i18n.by_lang("commands").items()}
 
 
 def text(key: str, lang: str) -> str:
@@ -109,13 +110,17 @@ def text(key: str, lang: str) -> str:
 
 def command_menu(lang: str, user_id: int | None = None) -> list[BotCommand]:
     """The "/" menu for one chat: the five commands, plus /review for the
-    admissions staff (DOCUMENTS_REVIEWER_IDS)."""
+    admissions staff (DOCUMENTS_REVIEWER_IDS) and /admin for the SDU Hub
+    administrators (ADMIN_IDS)."""
     from documents_bot import reviewer_ids
+    from help_desk import admin_ids
 
     lang = core.normalize_lang(lang)
     commands = [BotCommand(name, label) for name, label in COMMAND_LABELS[lang]]
     if user_id is not None and user_id in reviewer_ids():
         commands.insert(-1, BotCommand("review", REVIEW_LABEL[lang]))
+    if user_id is not None and user_id in admin_ids():
+        commands.insert(-1, BotCommand("admin", ADMIN_LABEL[lang]))
     return commands
 
 
@@ -363,9 +368,11 @@ def help_keyboard(lang: str, private: bool = True) -> InlineKeyboardMarkup:
     message field, so /help only explains and offers language and "New chat"
     (which replaces the old /reset). A group has no such keyboard, so it gets
     the four sections here."""
+    from help_bot import write_button
+
     lang = core.normalize_lang(lang)
     if private:
-        rows = [[InlineKeyboardButton(i18n.section(lang, "home")["lang"], callback_data="menu:lang")]]
+        rows = [[write_button(lang)], [InlineKeyboardButton(i18n.section(lang, "home")["lang"], callback_data="menu:lang")]]
     else:
         rows = list(home_keyboard(lang).inline_keyboard)
     rows.append([InlineKeyboardButton(text("btn_new_chat", lang), callback_data="menu:reset")])
@@ -518,6 +525,11 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             from notifications_bot import cmd_notifications
 
             await cmd_notifications(update, context)
+            return
+        if arg == "help":
+            from help_bot import start_writing
+
+            await start_writing(update, context)
             return
         if context.user_data.get("lang_default"):
             # A new student picks the language first; the welcome and the
@@ -795,16 +807,17 @@ async def _post_init(app: Application) -> None:
     notifications.install(app)
     await app.bot.set_my_commands(command_menu("en"))
     from documents_bot import reviewer_ids
+    from help_desk import admin_ids
 
-    for reviewer in sorted(reviewer_ids()):
-        # Staff also see /review. A reviewer who never opened the bot cannot
+    for reviewer in sorted(reviewer_ids() | admin_ids()):
+        # Staff also see /review or /admin. Someone who never opened the bot cannot
         # get a chat menu yet; the command still works when typed.
         try:
             await app.bot.set_my_commands(
                 command_menu("en", reviewer), scope=BotCommandScopeChat(chat_id=reviewer)
             )
         except TelegramError as exc:
-            print(f"[bot] could not set the /review menu for {reviewer}: {exc}")
+            print(f"[bot] could not set the staff menu for {reviewer}: {exc}")
     await _set_mini_app_button(app)
     for lang in ("kk", "ru"):
         # Remove old locale-based menus so Telegram locale does not override English.
@@ -841,6 +854,7 @@ def build_application() -> Application:
     from events_bot import register_events
     from rooms_bot import register_rooms
     from notifications_bot import register as register_notifications
+    from help_bot import register as register_help
 
     app.add_handler(MessageHandler(filters.UpdateType.EDITED | filters.UpdateType.CHANNEL_POSTS, ignore_update), group=-3)
     app.add_handler(TypeHandler(Update, refresh_chat_menu), group=-2)
@@ -851,6 +865,7 @@ def build_application() -> Application:
     register_assistant(app)
     register_notifications(app)
     register_announcements(app)
+    register_help(app)
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CommandHandler("lang", cmd_lang))

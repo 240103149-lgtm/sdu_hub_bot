@@ -149,7 +149,10 @@ def public_config():
     parsed = urlparse(bot_url)
     if parsed.scheme != "https" or parsed.hostname != "t.me":
         bot_url = "https://t.me/sdu_hub_bot"
-    return {"telegram_url": bot_url, "timezone": "Asia/Almaty"}
+    import vault
+
+    # remember_me: "Remember me on this device" needs the Redis database (vault.py).
+    return {"telegram_url": bot_url, "timezone": "Asia/Almaty", "remember_me": vault.available()}
 
 
 @app.get("/api/events")
@@ -173,6 +176,30 @@ async def public_announcements(lang: str = "en", topic: str = "all", source: str
         raise HTTPException(status_code=503, detail="Announcements are temporarily unavailable") from None
     return {"items": announcements.select(feed["items"], topic, source)[:30], "sources": feed["sources"],
             "stale": feed["stale"], "topics": list(announcements.TOPICS)}
+
+
+@app.get("/api/rooms/now")
+def rooms_now(response: Response):
+    """The campus map's "free now": every classroom free in the current class
+    period (or the next one during a break), with when its next class starts.
+
+    Only room numbers and times, from the public timetable (data/schedule.json)."""
+    try:
+        view = rooms.current_view()
+        schedule = rooms.load_schedule()
+        free = rooms.free_rooms(view)
+    except (rooms.ScheduleError, OSError, ValueError):
+        raise HTTPException(status_code=503, detail="The timetable is temporarily unavailable") from None
+    response.headers["Cache-Control"] = "public, max-age=60"
+    updated = rooms.schedule_updated()
+    return {
+        "day": view.day, "status": view.status or "now",
+        "start": rooms.hhmm(view.slot.start), "end": rooms.hhmm(view.slot.end),
+        "free": {rooms.room_key(item.room.name): rooms.hhmm(item.until) if item.until is not None else None
+                 for item in free},
+        "rooms": sorted(schedule.rooms),
+        "updated": updated.isoformat() if updated else None,
+    }
 
 
 @app.get("/api/schedule")
@@ -221,6 +248,44 @@ async def personal_chat(req: ChatRequest, request: Request, response: Response):
                                           core.normalize_lang(req.lang), request, response)
     except core.AssistantError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.localized(req.lang)) from None
+
+
+class HelpRequest(BaseModel):
+    message: str = Field(min_length=5, max_length=2000)
+    contact: str = Field(default="", max_length=120)
+    lang: str = "en"
+    page: str = Field(default="", max_length=20)
+
+
+def client_address(request: Request) -> str:
+    """The visitor's address for the help rate limit (Vercel sets these headers itself)."""
+    for header in ("x-vercel-forwarded-for", "x-real-ip", "x-forwarded-for"):
+        value = (request.headers.get(header) or "").split(",")[0].strip()
+        if value:
+            return value
+    return request.client.host if request.client else "?"
+
+
+@app.post("/api/me/help")
+async def help_request(body: HelpRequest, request: Request):
+    """The website's Help button: a message to the SDU Hub administrator (help_desk.py).
+
+    From the Telegram mini app the answer comes back in the bot; otherwise the
+    administrator answers through the contact the student left."""
+    import help_desk
+
+    web_accounts.same_origin(request)
+    if not help_desk.admin_ids():
+        raise HTTPException(status_code=503, detail="help_not_configured")
+    if not await help_desk.allow(client_address(request)):
+        raise HTTPException(status_code=429, detail="too_many")
+    telegram_user = web_accounts.read_session(request, "telegram").get("user_id")
+    ticket = await help_desk.open_ticket(
+        source="web", message=body.message, lang=body.lang, contact=body.contact, page=body.page,
+        chat_id=telegram_user if isinstance(telegram_user, int) and telegram_user > 0 else None)
+    if not await help_desk.notify_admins(help_desk.admin_message(ticket)):
+        raise HTTPException(status_code=502, detail="help_unavailable")
+    return {"status": "sent", "ticket": ticket["id"], "answer_in_telegram": bool(ticket["chat_id"])}
 
 
 @app.get("/api/guide", response_class=PlainTextResponse)

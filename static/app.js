@@ -44,6 +44,14 @@
       const value = t(el.dataset.i18n);
       if (value) el.textContent = value;
     });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+      const value = t(el.dataset.i18nPlaceholder);
+      if (value) el.placeholder = value;
+    });
+    document.querySelectorAll("[data-i18n-label]").forEach((el) => {
+      const value = t(el.dataset.i18nLabel);
+      if (value) el.setAttribute("aria-label", value);
+    });
     input.placeholder = t("placeholder");
     input.setAttribute("aria-label", t("inputLabel"));
     document.querySelectorAll(".lang").forEach((b) =>
@@ -66,6 +74,7 @@
     if ($('account-dialog').open) renderAccountDialog();
     guideLoaded = false;
     if ($("panel-guide").classList.contains("active")) loadGuide();
+    if (window.SDUMap) window.SDUMap.relabel();
   }
 
   document.querySelectorAll(".lang").forEach((b) =>
@@ -173,12 +182,19 @@
   });
 
   /* --- tabs --- */
+  const VIEWS = ["home", "chat", "events", "map", "schedule", "guide"];
   function showTab(name) {
-    ["home", "chat", "events", "schedule", "guide"].forEach((n) => {
+    if (!VIEWS.includes(name)) name = "home";
+    VIEWS.forEach((n) => {
       $("panel-" + n).classList.toggle("active", n === name);
       $("tab-" + n).setAttribute("aria-selected", String(n === name));
     });
+    document.querySelectorAll(".tabbar [data-view]").forEach((b) => {
+      if (b.dataset.view === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
+    document.body.dataset.view = name;
     if (name === "guide" && !guideLoaded) loadGuide();
+    if (name === "map") openMap();
     window.scrollTo({ top: 0, behavior: "instant" });
     if (name === "events" && !eventFeed) loadEvents();
     if (name === "events" && newsLang !== lang) loadNews();
@@ -278,7 +294,7 @@
   let eventFeed = null, eventsError = false, eventsBusy = false, showPast = false;
   let telegramURL = 'https://t.me/sdu_hub_bot';
   let weekData = null, weekBusy = false, weekError = false, weekSequence = 0, requestedWeek = null;
-  let activeAccount = null, authPhase = 'credentials', authBusy = false;
+  let activeAccount = null, authPhase = 'credentials', authBusy = false, rememberAvailable = false;
   const days = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
   const dayKeys = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const el = (tag, className, text) => {
@@ -307,6 +323,7 @@
   fetch('/api/config').then(r => r.ok ? r.json() : Promise.reject()).then(data => {
     const url = new URL(data.telegram_url);
     if (url.protocol === 'https:' && url.hostname === 't.me') telegramURL = url.href;
+    rememberAvailable = data.remember_me === true;
     updateBotLinks();
     renderWeek();
   }).catch(() => {});
@@ -456,7 +473,10 @@
     openDay = dateKey;
     const detail = $('calendar-detail'); detail.replaceChildren();
     const day = new Date(dateKey + 'T12:00:00Z');
-    const title = el('h3', '', day.getUTCDate() + ' ' + t('calendarMonths')[day.getUTCMonth()] + ' ' + day.getUTCFullYear());
+    // Russian needs the genitive ("3 декабря"); not every browser has Kazakh dates, so KZ and EN keep the month names.
+    const title = el('h3', '', lang === 'ru'
+      ? new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }).format(day)
+      : day.getUTCDate() + ' ' + t('calendarMonths')[day.getUTCMonth()] + ' ' + day.getUTCFullYear());
     title.id = 'calendar-detail-title'; detail.append(title);
     const entries = monthEntries().filter(item => item.date === dateKey).sort((a, b) => a.sort.localeCompare(b.sort));
     if (!entries.length) detail.append(el('p', 'caption', t(['mysdu', 'moodle'].some(source => weekData?.[source]?.status === 'unavailable') ? 'weekSourceError' : 'calendarDayEmpty')));
@@ -475,6 +495,13 @@
         const link = el('a', 'day-link', t('calendarOpenMoodle'));
         link.href = item.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; info.append(link);
       }
+      const room = !moodleItem && campusRoom(item.room);
+      if (room) {
+        const where = el('button', 'day-link', '📍 ' + t('mapShowRoom') + ' · ' + room);
+        where.type = 'button';
+        where.addEventListener('click', () => { $('day-dialog').close(); mapRequest = room; showTab('map'); });
+        info.append(where);
+      }
       row.append(time, info); list.append(row);
     });
     $('close-day').setAttribute('aria-label', t('dismiss'));
@@ -486,18 +513,25 @@
   function renderWeek() {
     const connections = $('week-accounts'); connections.replaceChildren();
     ['mysdu', 'moodle'].forEach(account => {
-      const status = weekData?.[account]?.status || 'disconnected';
+      const source = weekData?.[account] || {};
+      const status = source.status || 'disconnected';
+      // "Remember me": MySDU e-mailed a code while signing in again; only the code is asked.
+      const codeOnly = account === 'mysdu' && status === 'code_required' && source.remembered === true;
       const card = el('div', 'connection-card');
-      const info = el('div'); info.append(el('strong', '', account === 'mysdu' ? 'MySDU' : 'Moodle'), el('p', 'caption', accountMessage(status)));
-      const action = el('button', 'text-button', t(status === 'ready' || status === 'unavailable' ? 'accountDisconnect' : 'accountConnect'));
+      const notes = [codeOnly ? t('portalCodeRemembered') : accountMessage(status)];
+      if (source.demo === true) notes.push(t('accountDemo'));
+      else if (status === 'ready' && source.remembered === true) notes.push(t('accountRemembered'));
+      const info = el('div'); info.append(el('strong', '', account === 'mysdu' ? 'MySDU' : 'Moodle'), el('p', 'caption', notes.join(' · ')));
+      const connected = status === 'ready' || status === 'unavailable';
+      const action = el('button', 'text-button', t(codeOnly ? 'accountEnterCode' : connected ? 'accountDisconnect' : 'accountConnect'));
       action.type = 'button'; action.disabled = weekBusy;
-      action.addEventListener('click', () => status === 'ready' || status === 'unavailable' ? disconnectAccount(account) : openAccount(account));
+      action.addEventListener('click', () => codeOnly ? openAccount(account, 'code') : connected ? disconnectAccount(account) : openAccount(account));
       card.append(info, action); connections.append(card);
     });
     const firstKey = weekData?.month_start || requestedWeek || campusDay(Date.now()).slice(0, 7) + '-01';
     const first = new Date(firstKey + 'T12:00:00Z');
     $('week-range').textContent = t('calendarMonths')[first.getUTCMonth()] + ' ' + first.getUTCFullYear();
-    const errors = ['mysdu', 'moodle'].filter(account => ['unavailable', 'code_required', 'permission_required', 'not_configured'].includes(weekData?.[account]?.status)).map(account => weekData[account].status === 'not_configured' ? t('oauthStorageRequired') : weekData[account].status === 'code_required' ? t('portalCodeRequired') : weekData[account].status === 'permission_required' ? t('portalPermissionRequired') : t('sourceUnavailable').replace('{source}', account === 'mysdu' ? 'MySDU' : 'Moodle'));
+    const errors = ['mysdu', 'moodle'].filter(account => ['unavailable', 'code_required', 'permission_required', 'not_configured'].includes(weekData?.[account]?.status)).map(account => weekData[account].status === 'not_configured' ? t('oauthStorageRequired') : weekData[account].status === 'code_required' ? t(weekData[account].remembered ? 'portalCodeRemembered' : 'portalCodeRequired') : weekData[account].status === 'permission_required' ? t('portalPermissionRequired') : t('sourceUnavailable').replace('{source}', account === 'mysdu' ? 'MySDU' : 'Moodle'));
     if (oauthNotice) errors.push(oauthNotice);
     if (weekData?.mysdu?.saved_at && weekData.mysdu.items?.length) errors.push(t('calendarSavedCopy').replace('{date}', new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Almaty', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(weekData.mysdu.saved_at))));
     $('week-status').textContent = weekBusy ? t('weekLoading') : weekError ? t('weekLoadError') : errors.join(' ');
@@ -558,16 +592,19 @@
     $('account-description').textContent = t(authPhase === 'code' ? 'accountCodeHint' : activeAccount === 'mysdu' ? 'accountPortalHint' : 'accountMoodleHint');
     $('account-username-label').textContent = t(activeAccount === 'mysdu' ? 'accountStudentId' : 'accountUsername');
     $('credentials-fields').hidden = authPhase === 'code'; $('code-fields').hidden = authPhase !== 'code';
+    $('remember-row').hidden = $('remember-hint').hidden = $('account-remember').disabled = !rememberAvailable;
+    $('account-privacy').dataset.i18n = rememberAvailable ? 'accountPrivacyRemember' : 'accountPrivacy';
+    $('account-privacy').textContent = t($('account-privacy').dataset.i18n);
     $('account-username').required = authPhase !== 'code'; $('account-password').required = authPhase !== 'code'; $('account-code').required = authPhase === 'code';
     $('account-submit').textContent = t(authBusy ? 'accountSigningIn' : authPhase === 'code' ? 'accountVerify' : 'accountSignIn');
     $('account-submit').disabled = authBusy;
     $('close-account').setAttribute('aria-label', t('dismiss'));
   }
-  async function openAccount(account) {
+  async function openAccount(account, phase = 'credentials') {
     // MySDU connects directly at my.sdu.edu.kz (student number, password, e-mail code),
     // the same sign-in as the Telegram bot; no third-party provider is involved.
-    activeAccount = account; authPhase = 'credentials'; $('account-form').reset(); $('account-error').textContent = '';
-    renderAccountDialog(); $('account-dialog').showModal(); $('account-username').focus();
+    activeAccount = account; authPhase = phase; $('account-form').reset(); $('account-error').textContent = '';
+    renderAccountDialog(); $('account-dialog').showModal(); $(phase === 'code' ? 'account-code' : 'account-username').focus();
   }
   $('close-account').addEventListener('click', () => $('account-dialog').close());
   $('account-dialog').addEventListener('close', () => { $('account-form').reset(); $('account-error').textContent = ''; });
@@ -575,7 +612,7 @@
     event.preventDefault(); if (authBusy) return;
     authBusy = true; $('account-error').textContent = ''; renderAccountDialog();
     const code = authPhase === 'code';
-    const payload = code ? { code: $('account-code').value.trim() } : { username: $('account-username').value.trim(), password: $('account-password').value };
+    const payload = code ? { code: $('account-code').value.trim() } : { username: $('account-username').value.trim(), password: $('account-password').value, remember: rememberAvailable && $('account-remember').checked };
     // Remove secrets from the visible form immediately; they are sent only to the same-origin account endpoint.
     $('account-password').value = ''; $('account-code').value = '';
     try {
@@ -608,16 +645,86 @@
   function clearChat() { chatEpoch++; history.length = 0; thread.replaceChildren(); $('empty').hidden = false; }
   $('new-chat').addEventListener('click', () => { if (!busy) { signInQuestion = null; clearChat(); input.focus(); } });
   $('navigation').addEventListener('keydown', event => {
-    const tabs = [...document.querySelectorAll('.tab')];
+    const tabs = [...document.querySelectorAll('#navigation .tab')];
     const index = tabs.indexOf(document.activeElement);
     if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
     tabs[next].focus(); showTab(tabs[next].dataset.view);
   });
+  /* --- theme: dark by default, light when chosen (saved on this device) --- */
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]').setAttribute('content', theme === 'light' ? '#f2f2f7' : '#000000');
+  }
+  applyTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+  $('theme-toggle').addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    applyTheme(next);
+    try { localStorage.setItem('theme', next); } catch { /* storage may be unavailable */ }
+  });
+
+  /* --- help: a message to the SDU Hub administrator (help_desk.py) --- */
+  let helpBusy = false;
+  function openHelp() {
+    $('help-status').textContent = ''; $('help-status').classList.remove('is-ok');
+    $('close-help').setAttribute('aria-label', t('dismiss'));
+    $('help-dialog').showModal(); $('help-message').focus();
+  }
+  document.querySelectorAll('#help-open, [data-help]').forEach(button => button.addEventListener('click', openHelp));
+  $('close-help').addEventListener('click', () => $('help-dialog').close());
+  $('help-dialog').addEventListener('click', event => { if (event.target === $('help-dialog')) $('help-dialog').close(); });
+  $('help-form').addEventListener('submit', async event => {
+    event.preventDefault(); if (helpBusy) return;
+    const message = $('help-message').value.trim();
+    const status = $('help-status'); status.classList.remove('is-ok');
+    if (message.length < 5) { status.textContent = t('helpTooShort'); return; }
+    helpBusy = true; $('help-submit').disabled = true; $('help-submit').textContent = t('helpSending'); status.textContent = '';
+    try {
+      await telegramReady;
+      const response = await fetch('/api/me/help', { method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-SDU-Hub': '1' },
+        body: JSON.stringify({ message, contact: $('help-contact').value.trim(), lang, page: document.body.dataset.view || 'home' }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(t(({ too_many: 'helpTooMany', help_not_configured: 'helpNotConfigured' })[data.detail] || 'helpError'));
+      status.textContent = t(data.answer_in_telegram ? 'helpSentTelegram' : 'helpSent').replace('{ticket}', String(data.ticket || ''));
+      status.classList.add('is-ok');
+      $('help-message').value = ''; $('help-contact').value = '';
+    } catch (error) { status.textContent = error instanceof TypeError ? t('helpError') : error.message; }
+    finally { helpBusy = false; $('help-submit').disabled = false; $('help-submit').textContent = t('helpSend'); }
+  });
+
+  /* --- campus map (static/map.js), loaded the first time it opens --- */
+  let mapRequest = null, mapLoading = null;
+  // "G107", "H 202", "I 110, I 111" -> a room of the main building (blocks A-I).
+  function campusRoom(room) {
+    const match = /^\s*([A-I])\s?(\d{2,3})\b/.exec(String(room || '').split(',')[0].toUpperCase());
+    return match ? match[1] + match[2] : null;
+  }
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = src; script.async = true;
+      script.addEventListener('load', resolve, { once: true });
+      script.addEventListener('error', reject, { once: true });
+      document.head.append(script);
+    });
+  }
+  function openMap() {
+    mapLoading = mapLoading || loadScript('/static/map-plan.js').then(() => loadScript('/static/map.js'))
+      .then(() => window.SDUMap.mount($('map-root'), t));
+    mapLoading.then(() => {
+      if (!$('panel-map').classList.contains('active')) return;
+      window.SDUMap.show();
+      if (mapRequest) { window.SDUMap.focus(mapRequest); mapRequest = null; }
+    }).catch(() => { mapLoading = null; });
+  }
   const oauthResult = new URLSearchParams(window.location.search).get('sdu');
   const startView = new URLSearchParams(window.location.search).get('view');
-  if (['chat', 'events', 'schedule', 'guide'].includes(startView)) showTab(startView);
+  if (['chat', 'events', 'schedule', 'guide', 'map'].includes(startView)) {
+    if (startView === 'map') mapRequest = new URLSearchParams(window.location.search).get('room');
+    showTab(startView);
+  }
   if (oauthResult) { showTab('schedule'); if (oauthResult === 'denied') oauthNotice = t('oauthDenied'); window.history.replaceState(null, '', window.location.pathname); }
   applyLang();
   updateBotLinks();
