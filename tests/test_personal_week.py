@@ -197,7 +197,7 @@ class PersonalWeekApiTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(grade, 'PortalLogin', side_effect=lambda: real_login(httpx.MockTransport(respond))):
             response = await self.client.post('/api/me/mysdu/login', json={'username': '240103149', 'password': 'test-password'}, headers=self.headers)
             self.assertEqual(response.json()['status'], 'code_required')
-            pending = self.client.cookies.get(web_accounts.PREFIX + 'pending')
+            pending = self.client.cookies.get(web_accounts.PREFIX + 'pending').strip('"')  # quoted if it ends in "="
             decoded = web_accounts._cipher().decrypt(pending.encode()).decode()
             self.assertNotIn('test-password', decoded)
             self.assertNotIn('password', decoded)

@@ -64,7 +64,9 @@ class MiniAppSignInTests(unittest.IsolatedAsyncioTestCase):
 
     def session(self, response, account):
         cookie = next(c for c in response.headers.get_list('set-cookie') if c.startswith(web_accounts.PREFIX + account + '='))
-        token = cookie.split(';')[0].split('=', 1)[1]
+        # A token ending in "=" padding is sent quoted; the server unquotes it, and
+        # cryptography >= 51 no longer skips the quotes when decoding.
+        token = cookie.split(';')[0].split('=', 1)[1].strip('"')
         self.assertIn('HttpOnly', cookie)
         return json.loads(web_accounts._cipher().decrypt(token.encode()))['session']
 

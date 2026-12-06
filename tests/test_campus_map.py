@@ -4,8 +4,11 @@ os.environ.setdefault('GEMINI_API_KEY', 'offline-test-key')
 os.environ.setdefault('GEMINI_MODEL', 'offline-test-model')
 os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 
+import contextlib
+import io
 import json
 import re
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -45,6 +48,35 @@ class PlanDataTests(unittest.TestCase):
                 for room in range(1, 9):
                     self.assertIn(f'{block}{floor}{room:02d}', numbers)
 
+    def test_block_i_is_a_wing_east_of_h(self):
+        # Students: block I is a wing like D-H, after H; the timetable has rooms up to I_13.
+        def box(items):
+            xs = [x for item in items for x in item['p'][0::2]]
+            return min(xs), max(xs)
+        for floor, items in self.plan['floors'].items():
+            numbers = {item['n'] for item in items if item.get('n')}
+            for room in range(1, 14):
+                self.assertIn(f'I{floor}{room:02d}', numbers)
+            wing_i = [item for item in items if item.get('n', '').startswith('I')]
+            wing_h = [item for item in items if item.get('n', '').startswith('H')]
+            self.assertGreater(box(wing_i)[0], box(wing_h)[1], floor)
+            self.assertTrue(all(item.get('ap') for item in wing_i))  # shown as approximate
+            outline = self.plan['outline']
+            self.assertGreaterEqual(max(outline[0::2]), box(wing_i)[1])  # inside the building
+            self.assertLessEqual(max(outline[0::2]), self.plan['w'])
+        timetable = {key for key in rooms.load_schedule().rooms if re.fullmatch(r'I\d{3}', key)}
+        drawn = {item['n'] for items in self.plan['floors'].values() for item in items if item.get('n')}
+        self.assertTrue(timetable and timetable <= drawn, timetable - drawn)
+
+    def test_canteen_and_library_on_every_floor(self):
+        for floor, items in self.plan['floors'].items():
+            places = {item.get('pl') for item in items}
+            self.assertIn('canteen', places, floor)
+            self.assertIn('library', places, floor)
+        # The labs of the angled building near G are not block I.
+        labs = [item for item in self.plan['floors']['1'] if item.get('pl') in ('miniRedHall', 'bioLab', 'chemLab')]
+        self.assertEqual({item['b'] for item in labs}, {'G'})
+
     def test_barrels_are_the_students_names(self):
         # A1 = D117 ... D2 = E221: the round lecture halls, floor 1 and floor 2.
         names = {barrel['id'] + str(level + 1): code for barrel in self.plan['barrels']
@@ -69,6 +101,19 @@ class PlanDataTests(unittest.TestCase):
             # Drawn exactly, or at least its block (the map then highlights the block).
             self.assertTrue(key in drawn or match.group(1) in self.plan['blocks'], key)
 
+    def test_the_plan_is_built_by_the_script(self):
+        # scripts/campus_map/build_plan.py writes static/map-plan.js: edit the script, not the JSON.
+        script = STATIC.parent / 'scripts' / 'campus_map' / 'build_plan.py'
+        code = script.read_text(encoding='utf-8')
+        target_line = "out_path = HERE.parent.parent / 'static' / 'map-plan.js'"
+        self.assertIn(target_line, code)
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            target = Path(folder) / 'map-plan.js'
+            exec(compile(code.replace(target_line, 'out_path = Path(OUT)'), str(script), 'exec'),
+                 {'__file__': str(script), 'OUT': str(target), '__name__': 'build_plan'})
+            built = target.read_text(encoding='utf-8')
+        self.assertEqual(built, (STATIC / 'map-plan.js').read_text(encoding='utf-8'))
+
     def test_scripts_build_the_page_without_html_strings(self):
         for name in ('map.js', 'app.js'):
             source = (STATIC / name).read_text(encoding='utf-8')
@@ -89,6 +134,9 @@ class MapPageTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(fragment, page)
         for name in ('map.js', 'map-plan.js'):
             self.assertEqual((await self.client.get('/static/' + name)).status_code, 200)
+        self.assertNotIn('vrmir3d', page)  # no link to the 3D tour
+        for name in ('map.js', 'map-plan.js'):
+            self.assertNotIn('vrmir3d', (STATIC / name).read_text(encoding='utf-8'), name)
 
     async def test_free_rooms_now(self):
         view = rooms.View('Mo', rooms.Slot(rooms.to_minutes('10:00'), rooms.to_minutes('10:50')), 'now')

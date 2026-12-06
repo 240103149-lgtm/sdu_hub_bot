@@ -15,7 +15,6 @@
   const NS = 'http://www.w3.org/2000/svg';
   const W = PLAN.w, H = PLAN.h;
   const FLOORS = ['1', '2', '3'];
-  const TOUR_URL = 'https://vrmir3d.com/SDU_University_VR/3/';
   // Room letters typed on a Russian / Kazakh keyboard: "Д107" is D107.
   const CYRILLIC = { 'А': 'A', 'В': 'B', 'С': 'C', 'Д': 'D', 'Е': 'E', 'Ё': 'E', 'Ф': 'F', 'Г': 'G', 'Н': 'H', 'И': 'I', 'І': 'I', 'Һ': 'H' };
   const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -75,7 +74,7 @@
       const pts = pairs(item.p);
       if (pts.length < 3) return;
       shapes[f].push({ id: 's' + serial++, floor: f, k: item.k, b: item.b, n: item.n || null, pl: item.pl || null,
-        pts, c: centroid(pts), bb: bounds(pts) });
+        ap: !!item.ap, pts, c: centroid(pts), bb: bounds(pts) });
     });
   });
   // The round lecture halls ("бочки"): A1 is D117 on floor 1, A2 is D218 on floor 2.
@@ -97,7 +96,7 @@
   const placeName = (key) => (t('mapPlaces') || {})[key] || key;
   const findCode = (code) => allShapes().find((s) => s.n === code) || null;
 
-  /* A room the plan does not draw (I110, H01): its block and floor. */
+  /* A room the plan does not draw (H01, H111): its block and floor. */
   function roughRoom(code) {
     const match = /^([A-I])(\d{2,3})$/.exec(code);
     if (!match) return null;
@@ -130,7 +129,7 @@
       const name = placeName(poi.pl).toLocaleLowerCase();
       if (text.length >= 2 && name.includes(text)) add(name.startsWith(text) ? 55 : 45, { key: poi.pl, poi });
     });
-    // A room the plan does not draw (I110, H01) only when nothing drawn matches.
+    // A room the plan does not draw (H01, H111) only when nothing drawn matches.
     const rough = roughRoom(code);
     if (rough && !hits.length) add(70, { key: code, rough });
     return hits.sort((a, b) => b[0] - a[0] || a[1].key.localeCompare(b[1].key, 'en', { numeric: true }))
@@ -153,21 +152,26 @@
     return '';
   }
 
+  // Labels sit on their alphabetic baseline, moved down by half the height of a capital
+  // (dy) so they are centred: Safari ignores dominant-baseline on a <tspan>, which used to
+  // push a barrel's room code into its name.
+  const CENTER = '0.35em';
+  const TWO_LINES = '-1';   // a barrel's name above the middle (px, 13px font) ...
+  const SECOND_LINE = '11'; // ... and its room code below it
+
   function addLabel(text, planPoint, size, options = {}) {
-    const node = svgEl('text', { class: 'map-label' + (options.className ? ' ' + options.className : ''), 'text-anchor': 'middle' }, labelLayer);
+    const node = svgEl('text', { class: 'map-label' + (options.className ? ' ' + options.className : ''), 'text-anchor': 'middle', dy: CENTER }, labelLayer);
     node.textContent = text;
+    let sub = null;
     if (options.sub) {
-      const sub = svgEl('tspan', { x: '0', dy: '1.15em', class: 'map-sublabel' }, node);
+      sub = svgEl('tspan', { x: '0', dy: SECOND_LINE, class: 'map-sublabel' }, node);
       sub.textContent = options.sub;
+      sub.style.display = 'none';
     }
     const [vx, vy] = toView(planPoint);
     const [w, h] = size;
-    const longest = Math.max(text.length, options.sub ? options.sub.length : 0);
-    // A barrel's name is two letters over a small room code: it may fill its whole circle.
-    const tw = options.compact ? longest * 6.4 + 2 : longest * (options.big ? 9 : 7.2) + 8;
-    const th = options.compact ? 26 : options.sub ? 30 : 16;
-    labels.push({ node, at: [vx, vy], w, h, tw, th,
-      always: !!options.always, shape: options.shape || null, block: options.block || null });
+    labels.push({ node, sub, subShown: false, at: [vx, vy], w, h, tw: text.length * (options.big ? 9 : 7.2) + 8, th: 16,
+      ring: !!options.ring, always: !!options.always, shape: options.shape || null, block: options.block || null });
     return node;
   }
 
@@ -195,7 +199,7 @@
       if (text) {
         const [x0, y0, x1, y1] = s.bb;
         const size = orient === 'h' ? [x1 - x0, y1 - y0] : [y1 - y0, x1 - x0];
-        s.label = addLabel(text, s.c, size, { shape: s, sub: s.k === 'barrel' ? s.n : '', compact: s.k === 'barrel', className: 'k-' + s.k });
+        s.label = addLabel(text, s.c, size, { shape: s, sub: s.k === 'barrel' ? s.n : '', ring: s.k === 'barrel', className: 'k-' + s.k });
       } else s.label = null;
     });
     // On the upper floors the barrels' roofs, so the building still reads.
@@ -222,8 +226,18 @@
     const zoomedOut = scale < fit * 1.6;
     labels.forEach((label) => {
       const chosen = label.shape && selected && selected.shape === label.shape;
-      let show = label.always || chosen || (label.w * scale >= label.tw && label.h * scale >= label.th);
+      let show, withSub = false;
+      if (label.ring) {  // a barrel: "B1" whenever its circle holds it, "D116" under it when there is room
+        const across = label.w * scale;
+        show = chosen || across >= 16;
+        withSub = chosen || across >= 44;
+      } else show = label.always || chosen || (label.w * scale >= label.tw && label.h * scale >= label.th);
       if (label.block && !zoomedOut) show = scale < fit * 3.5;  // the block letters fade as rooms appear
+      if (label.sub && withSub !== label.subShown) {
+        label.subShown = withSub;
+        label.sub.style.display = withSub ? '' : 'none';
+        label.node.setAttribute('dy', withSub ? TWO_LINES : CENTER);
+      }
       label.node.style.display = show ? '' : 'none';
       if (show) label.node.setAttribute('transform', `translate(${(label.at[0] * scale + tx).toFixed(1)} ${(label.at[1] * scale + ty).toFixed(1)})`);
     });
@@ -254,8 +268,10 @@
   }
   function fitView(animate = false) {
     const [vw, vh] = viewSize();
-    fit = Math.min(box.width / vw, box.height / vh) * 0.92;
-    const target = fit, x = (box.width - vw * fit) / 2, y = (box.height - vh * fit) / 2;
+    const area = visibleArea();
+    const aw = area.right - area.left, ah = area.bottom - area.top;
+    fit = Math.min(aw / vw, ah / vh) * 0.96;
+    const target = fit, x = area.left + (aw - vw * fit) / 2, y = area.top + (ah - vh * fit) / 2;
     if (animate) animateTo(target, x, y); else { scale = target; tx = x; ty = y; schedule(); }
   }
   function animateTo(targetScale, targetX, targetY) {
@@ -277,11 +293,35 @@
     const [x0, y0, x1, y1] = planBox;
     const [a, b] = toView([x0, y0]), [c, d] = toView([x1, y1]);
     const w = Math.abs(c - a) || 1, h = Math.abs(d - b) || 1;
-    const sheetSpace = box.width < 700 ? 0.38 : 0;  // the room card covers the bottom on phones
-    // About a third of the screen, so the corridor and the neighbouring rooms stay in view.
-    const target = clampScale(Math.max(fit * minimum, Math.min(box.width * 0.3 / w, box.height * (1 - sheetSpace) * 0.3 / h, fit * 7)));
+    const area = visibleArea(true);
+    const aw = area.right - area.left, ah = area.bottom - area.top;
+    // About a third of what is visible, so the corridor and the neighbouring rooms stay in view.
+    const target = clampScale(Math.max(fit * minimum, Math.min(aw * 0.3 / w, ah * 0.3 / h, fit * 7)));
     const cx = (a + c) / 2, cy = (b + d) / 2;
-    animateTo(target, box.width / 2 - cx * target, box.height * (0.5 - sheetSpace / 2) - cy * target);
+    animateTo(target, (area.left + area.right) / 2 - cx * target, (area.top + area.bottom) / 2 - cy * target);
+  }
+
+  /* The part of the stage that the floating search, floor rail, tab bar (phones) and,
+     with withSheet, the room card leave visible: stage pixels. */
+  function visibleArea(withSheet = false) {
+    const stageBox = stage.getBoundingClientRect();
+    const area = { left: 12, top: 12, right: box.width - 12, bottom: box.height - 12 };
+    const below = (selector) => {
+      const node = root.querySelector(selector);
+      return node && !node.hidden && node.getClientRects().length ? node.getBoundingClientRect() : null;
+    };
+    const search = below('.map-top');
+    if (search) area.top = Math.max(area.top, search.bottom - stageBox.top + 10);
+    const rail = below('.map-rail');
+    if (rail) area.right = Math.min(area.right, rail.left - stageBox.left - 8);
+    const bar = document.querySelector('.tabbar');
+    const barBox = bar && bar.getClientRects().length && getComputedStyle(bar).display !== 'none' ? bar.getBoundingClientRect() : null;
+    if (barBox && barBox.height) area.bottom = Math.min(area.bottom, barBox.top - stageBox.top - 10);
+    const sheet = withSheet ? below('.map-sheet') : null;
+    if (sheet && box.width < 700) area.bottom = Math.min(area.bottom, sheet.top - stageBox.top - 10);
+    if (area.bottom - area.top < 120) area.top = Math.max(0, area.bottom - 120);  // a very short window
+    if (area.right - area.left < 120) area.left = Math.max(0, area.right - 120);
+    return area;
   }
 
   const local = (event) => [event.clientX - box.left, event.clientY - box.top];
@@ -399,11 +439,12 @@
 
   /* entry: {shape} | {rough: {code, block, floor}} | {poi} */
   function select(entry, move = true) {
+    let target = null;  // [plan box, minimum zoom]
     if (entry.shape) {
       const s = entry.shape;
       if (s.floor !== floor) setFloor(s.floor, true);
       selected = { shape: s, floor: s.floor };
-      if (move) lookAt(s.bb);
+      if (move) target = [s.bb];
     } else if (entry.rough) {
       const { block, floor: level } = entry.rough;
       if (level !== floor) setFloor(level, true);
@@ -411,16 +452,17 @@
       const members = shapes[level].filter((s) => s.b === block);
       const anchor = (PLAN.blocks || {})[block];
       const boxes = members.length ? members.map((s) => s.bb) : anchor ? [[anchor[0] - 300, anchor[1] - 300, anchor[0] + 300, anchor[1] + 300]] : [];
-      if (move && boxes.length) lookAt([Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])),
-        Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))], 1.2);
+      if (move && boxes.length) target = [[Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])),
+        Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))], 1.2];
     } else if (entry.poi) {
       const poi = entry.poi;
       if (String(poi.f) !== floor) setFloor(String(poi.f), true);
       selected = { poi, floor: String(poi.f), block: null };
-      if (move) lookAt([poi.x - 250, poi.y - 250, poi.x + 250, poi.y + 250]);
+      if (move) target = [[poi.x - 250, poi.y - 250, poi.x + 250, poi.y + 250]];
     }
     paintSelection();
     showSheet();
+    if (target) lookAt(...target);
     schedule();
   }
 
@@ -457,6 +499,7 @@
     if (state) add('p', 'map-sheet-status ' + (state.free ? 'is-free' : 'is-busy'), state.text);
     if (selected.code && !s) add('p', 'map-sheet-note', t('mapNotOnPlan').replace('{block}', block).replace('{floor}', level));
     else if (level !== '1') add('p', 'map-sheet-note', t('mapApprox'));
+    else if (s && s.ap) add('p', 'map-sheet-note', t('mapApproxRooms'));
     setSheet(true);
   }
   // On phones the open card spans the bottom, where the zoom buttons are: the CSS hides them meanwhile.
@@ -589,7 +632,6 @@
     root.querySelector('.map-fit').addEventListener('click', () => fitView(true));
     root.querySelector('.map-free').addEventListener('click', () => { freeOn = !freeOn; paintFree(); });
     root.querySelector('.map-sheet-close').addEventListener('click', () => clearSelection());
-    root.querySelector('.map-tour').href = TOUR_URL;
 
     const input = root.querySelector('.map-search input');
     input.addEventListener('input', () => renderResults(search(input.value), input.value));
