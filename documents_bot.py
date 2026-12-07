@@ -444,10 +444,8 @@ async def on_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     verdict = await _check_type(context, chat_id, catalog, doc, item.file_id, file_name, mime_type, lang)
     if verdict.outcome in ("wrong", "unclear"):
         return  # not saved; the document stays chosen, so the right file can follow
-    if verdict.outcome == "unavailable":
-        # Not saved either: the student checks it again or sends it to be checked by hand.
-        context.user_data["doc_unchecked"] = {**upload, "at": time.time()}
-        return
+    # "unavailable": the AI could not be reached, so the file is saved for the
+    # admissions office to check by hand instead of making the student wait.
     await _save_upload(context, chat_id, catalog, student_id, doc, upload, lang)
 
 
@@ -529,11 +527,7 @@ async def _check_type(context, chat_id: int, catalog, doc, file_id: str, file_na
     elif verdict.outcome == "unclear":
         text = t("check_unclear", lang).format(doc=name)
     elif verdict.outcome == "unavailable":
-        text = t("check_unavailable", lang)
-        markup = InlineKeyboardMarkup([[
-            InlineKeyboardButton(t("btn_recheck", lang), callback_data="docs:recheck"),
-            InlineKeyboardButton(t("btn_unchecked", lang), callback_data="docs:unchecked"),
-        ]])
+        text = t("check_manual", lang).format(doc=name)
     else:
         text = t("check_ok", lang).format(doc=name)
     try:
