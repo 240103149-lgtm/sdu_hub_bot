@@ -77,6 +77,7 @@
     });
 
     renderEvents();
+    if (eventFeed && eventLang !== lang) loadEvents();
     renderWeek();
     if ($("panel-events").classList.contains("active")) loadNews(); else if (newsFeed) renderNews();
     if ($('account-dialog').open) renderAccountDialog();
@@ -304,6 +305,10 @@
 
 
   let eventFeed = null, eventsError = false, eventsBusy = false, showPast = false;
+  // SDU Life publishes each event in one language: the server translates it into
+  // the site's language (event_translation.py). eventLang: the feed's language.
+  let eventLang = null, openedEvent = null;
+  const eventDetails = new Map();  // "<id>:<lang>" -> {event, note}
   let telegramURL = 'https://t.me/sdu_hub_bot';
   let weekData = null, weekBusy = false, weekError = false, weekSequence = 0, requestedWeek = null;
   let activeAccount = null, authPhase = 'credentials', authBusy = false, rememberAvailable = false;
@@ -381,26 +386,56 @@
   }
   async function loadEvents() {
     if (eventsBusy) return;
+    const requested = lang;
     eventsBusy = true; eventsError = false; renderEvents();
     try {
-      const res = await fetch('/api/events');
+      const res = await fetch('/api/events?lang=' + encodeURIComponent(requested));
       if (!res.ok) throw new Error();
       const data = await res.json();
       if (!Array.isArray(data.events)) throw new Error();
-      eventFeed = data;
+      eventFeed = data; eventLang = requested;
     } catch { eventsError = true; if (eventFeed) eventFeed.stale = true; }
-    finally { eventsBusy = false; renderEvents(); }
+    finally {
+      eventsBusy = false; renderEvents();
+      if (eventFeed && !eventsError && eventLang !== lang) loadEvents();  // the language changed meanwhile
+    }
   }
-  function openEvent(event) {
+  // note: null while the description loads, '' for none, or a locale key.
+  function renderEventDetail(event, note) {
     const container = $('event-detail'); container.replaceChildren();
     const content = el('div', 'dialog-content');
     content.append(el('p', 'event-date', eventDate(event)), el('h2', '', event.title), el('p', 'organizer', event.organizer + ' · ' + (event.venue || t('eventVenue'))));
-    const description = el('p'); renderRich(description, event.description || ''); content.append(description);
+    if (note === null) content.append(el('p', 'muted', t('eventLoading')));
+    else {
+      const description = el('p'); renderRich(description, event.description || ''); content.append(description);
+      if (note) content.append(el('p', 'caption', t(note)));
+    }
     const link = el('a', 'button', t('eventDetails'));
     if (/^https:\/\/life\.sdu\.edu\.kz\/en\/events\/\d+$/.test(event.url)) link.href = event.url;
     else link.href = 'https://life.sdu.edu.kz/en';
     link.target = '_blank'; link.rel = 'noopener noreferrer'; content.append(link);
-    container.append(content); $('close-event').setAttribute('aria-label', t('dismiss')); $('event-dialog').showModal();
+    container.append(content);
+  }
+  async function openEvent(event) {
+    const key = event.id + ':' + lang;
+    const showing = () => openedEvent === key && $('event-dialog').open;
+    openedEvent = key;
+    const known = eventDetails.get(key);
+    renderEventDetail(known ? known.event : event, known ? known.note : null);
+    $('close-event').setAttribute('aria-label', t('dismiss'));
+    if (!$('event-dialog').open) $('event-dialog').showModal();
+    if (known) return;
+    try {
+      const res = await fetch('/api/events/' + encodeURIComponent(event.id) + '?lang=' + encodeURIComponent(lang));
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      if (!data.event || typeof data.event.description !== 'string') throw new Error();
+      const note = { translated: 'eventTranslated', failed: 'eventUntranslated' }[data.translation] || '';
+      if (data.translation !== 'failed') eventDetails.set(key, { event: data.event, note });  // a failure is tried again
+      if (showing()) renderEventDetail(data.event, note);
+    } catch {
+      if (showing()) renderEventDetail(event, '');
+    }
   }
   $('close-event').addEventListener('click', () => $('event-dialog').close());
   $('event-dialog').addEventListener('click', event => { if (event.target === $('event-dialog')) $('event-dialog').close(); });

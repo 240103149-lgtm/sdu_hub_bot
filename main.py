@@ -29,6 +29,7 @@ import bot_store
 import core
 import i18n
 import campus_events
+import event_translation
 import rooms
 import student_schedule
 import web_accounts
@@ -156,11 +157,34 @@ def public_config():
 
 
 @app.get("/api/events")
-async def public_events():
+async def public_events(lang: str | None = None):
+    """SDU Life events. With ?lang= the titles, venues and organizers are in
+    that language (event_translation); descriptions come with /api/events/{id}."""
     try:
-        return await campus_events.fetch_events()
+        feed = await campus_events.fetch_events()
     except campus_events.FeedError:
         raise HTTPException(status_code=503, detail="SDU Life is temporarily unavailable") from None
+    if lang is None:
+        return feed
+    events, _ = await event_translation.localize(feed["events"], lang, ("title", "venue", "organizer"))
+    return {**feed, "events": events, "lang": core.normalize_lang(lang)}
+
+
+@app.get("/api/events/{event_id}")
+async def public_event(event_id: int, lang: str = "en"):
+    """One SDU Life event, its description included, in the site's language.
+    translation: original (nothing to translate), translated or failed (shown
+    as published)."""
+    try:
+        feed = await campus_events.fetch_events()
+    except campus_events.FeedError:
+        raise HTTPException(status_code=503, detail="SDU Life is temporarily unavailable") from None
+    event = next((row for row in feed["events"] if row["id"] == event_id), None)
+    if event is None:
+        raise HTTPException(status_code=404, detail="This event is no longer published")
+    (event,), translation = await event_translation.localize(
+        [event], lang, ("title", "venue", "organizer", "description"), budget=event_translation.DETAILS_BUDGET)
+    return {"event": event, "translation": translation, "lang": core.normalize_lang(lang), "stale": feed["stale"]}
 
 
 @app.get("/api/announcements")

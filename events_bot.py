@@ -17,6 +17,7 @@ time or venue is labelled "To be confirmed" instead of being guessed.
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 import re
@@ -25,11 +26,12 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import CallbackQueryHandler, CommandHandler
 
 import core
+import event_translation
 import i18n
 import rooms
 import campus_events
 from rooms import CAMPUS_TZ
-from telegram_bot import reply, retry_keyboard, user_lang
+from telegram_bot import keep_typing, reply, retry_keyboard, user_lang
 
 EVENTS_FILE = core.KNOWLEDGE_DIR / "campus_events.md"
 TEXTS = i18n.by_lang("events")  # locales/<lang>.json, section "events"
@@ -248,11 +250,14 @@ async def _show(message, lang: str, start: date | None, end: date | None) -> Non
     labels = TEXTS[lang]
     try:
         feed = await campus_events.fetch_events()
-        text, keyboard = live_card(feed, lang, start, end)
+    except campus_events.FeedError:
+        feed = None
+    if feed is not None:
+        events = campus_events.select(feed["events"], datetime.now(CAMPUS_TZ).date(), start, end)[:LIVE_LIMIT]
+        events, _ = await event_translation.localize(events, lang)  # titles and venues
+        text, keyboard = live_card({**feed, "events": events}, lang, start, end)
         await reply(message, text, reply_markup=keyboard)
         return
-    except campus_events.FeedError:
-        pass
     try:
         exists = EVENTS_FILE.exists()
         source = EVENTS_FILE.read_text(encoding="utf-8") if exists else None
@@ -320,7 +325,11 @@ def register_events(app):
     app.add_handler(CallbackQueryHandler(on_live_details, pattern=r"^life:\d+$"))
 
 
+LIVE_LIMIT = 15  # events in one SDU Life card
+
+
 def live_card(feed: dict, lang: str, start=None, end=None):
+    """The SDU Life events of `feed` (already in `lang`: event_translation)."""
     labels = i18n.section(lang, "life")
     events = campus_events.select(feed["events"], datetime.now(CAMPUS_TZ).date(), start, end)
     lines = ["# " + labels["title"], labels["source"]]
@@ -329,7 +338,7 @@ def live_card(feed: dict, lang: str, start=None, end=None):
     if not events:
         lines += ["", labels["empty"]]
     buttons = []
-    for event in events[:15]:
+    for event in events[:LIVE_LIMIT]:
         moment = datetime.fromisoformat(event["date"]).astimezone(CAMPUS_TZ)
         clock = moment.strftime("%H:%M") if event["has_time"] else TEXTS[lang]["tbc"]
         lines += ["", "**" + event["title"] + "**", f"{moment:%d.%m.%Y} · {clock} · {event['venue'] or TEXTS[lang]['tbc']}"]
@@ -351,9 +360,20 @@ async def on_live_details(update, context):
         await reply(update.effective_message, TEXTS[lang]["gone"])
         return
     labels = i18n.section(lang, "life")
+    # SDU Life publishes each event in one language (often Kazakh, also on its
+    # /en pages): the student reads it in theirs. A translation takes a few
+    # seconds the first time, so "typing…" is shown meanwhile.
+    typing = asyncio.create_task(keep_typing(context.bot, update.effective_chat.id))
+    try:
+        (event,), translation = await event_translation.localize(
+            [event], lang, ("title", "venue", "description"), budget=event_translation.DETAILS_BUDGET)
+    finally:
+        typing.cancel()
     moment = datetime.fromisoformat(event["date"]).astimezone(CAMPUS_TZ)
     clock = moment.strftime("%H:%M") if event["has_time"] else TEXTS[lang]["tbc"]
     body = f"## {event['title']}\n{moment:%d.%m.%Y} · {clock}\n{event['venue'] or TEXTS[lang]['tbc']}\n\n{event['description']}"
+    if translation != "original":
+        body += "\n\n" + labels[translation]  # "translated" or "failed"
     if feed["stale"]:
         body += "\n\n" + labels["stale"]
     await reply(update.effective_message, body, reply_markup=InlineKeyboardMarkup([

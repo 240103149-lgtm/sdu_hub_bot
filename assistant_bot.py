@@ -47,6 +47,7 @@ import core
 import deadline_bot
 import documents
 import documents_bot
+import event_translation
 import events_bot
 import grade
 import grade_bot
@@ -363,7 +364,8 @@ class TelegramToolbox:
             if selected and (args.get("query") or args.get("event_id") is not None):
                 days = [datetime.fromisoformat(item["date"]).astimezone(rooms.CAMPUS_TZ).date() for item in selected]
                 start, end = min(days), max(days)
-            card, keyboard = events_bot.live_card({**feed, "events": selected}, lang, start, end)
+            shown, _ = await event_translation.localize(selected[:events_bot.LIVE_LIMIT], lang)
+            card, keyboard = events_bot.live_card({**feed, "events": shown}, lang, start, end)
             self.cards.append(Card(card, keyboard))
             return assistant.ToolResult(data, summary="[shown: SDU Life events: " + "; ".join(
                 f"{event['id']} {event['title']} ({event['date']}), {event['venue']}" for event in data["events"][:5]) + "]")

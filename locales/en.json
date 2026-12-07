@@ -395,6 +395,9 @@
     "languageLabel": "Language",
     "dismiss": "Close",
     "eventVenue": "Venue to be confirmed",
+    "eventLoading": "Opening the event…",
+    "eventTranslated": "Translated automatically from the SDU Life original.",
+    "eventUntranslated": "Translation isn’t available right now, so this is the original text.",
     "mon": "Monday",
     "tue": "Tuesday",
     "wed": "Wednesday",
@@ -701,7 +704,9 @@
     "stale": "Showing the last successful update. Refresh is temporarily unavailable.",
     "empty": "No published events in this date range.",
     "open": "Open SDU Life",
-    "fallback": "SDU Life is unavailable. Showing the curated campus list."
+    "fallback": "SDU Life is unavailable. Showing the curated campus list.",
+    "translated": "🌐 Translated automatically from the SDU Life original.",
+    "failed": "🌐 Translation isn’t available right now, so this is the original text."
   },
   "announcements": {
     "title": "📰 University announcements",
