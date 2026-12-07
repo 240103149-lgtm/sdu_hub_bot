@@ -699,59 +699,29 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
     def choices(self):
         return [b.callback_data for row in self.edit.call_args.kwargs['reply_markup'].inline_keyboard for b in row]
 
-    async def test_ai_check_unavailable_saves_nothing_until_the_student_chooses(self):
-        """The live bot saved a photo of trees as «Photo 3×4 cm» when the check was down."""
+    async def test_ai_check_unavailable_saves_the_file_for_manual_review(self):
+        """When the AI check cannot be reached the file is saved at once, and the
+        admissions office checks it by hand; the student is not left waiting."""
         await self.start_checklist()
         await self.checked_upload('photo_3x4', TimeoutError('the model is overloaded'), photo=True)
         self.assertEqual(self.edit.call_args.kwargs['text'],
-                         '⚠️ The automatic check is not available right now, so the file has not been saved yet. '
-                         'Check it again, or send it without the check — then the admissions office will check '
-                         'it by hand.')
-        self.assertEqual(self.choices(), ['docs:recheck', 'docs:unchecked'])
-        self.assertNotIn('photo_3x4', self.submission().documents)
-
-        await self.tap('docs:unchecked')  # sent as it is: the admissions office checks it by hand
+                         '✅ «Photo 3×4 cm» is received. The admissions office will check it.')
+        self.assertIsNone(self.edit.call_args.kwargs['reply_markup'])  # nothing to choose
         self.assertIn('«Photo 3×4 cm» uploaded', self.last_text())
         self.assertEqual(self.submission().documents['photo_3x4'].status, documents.UPLOADED)
-        self.assertIsNone(self.edit_markup.call_args.kwargs['reply_markup'])  # the choice is made once
         self.assertNotIn('doc_unchecked', self.app.user_data[42])
-        await self.tap('docs:unchecked')
-        self.assertEqual(self.answer.call_args.kwargs['show_alert'], True)
-        self.assertIn('no longer waiting', self.answer.call_args.kwargs['text'])
-
-    async def test_check_again_after_the_outage(self):
-        await self.start_checklist()
-        await self.checked_upload('photo_3x4', TimeoutError('busy'), photo=True)
-        with self.ai_check(TimeoutError('still busy')) as model:
-            await self.tap('docs:recheck')
-        model.assert_called_once()
-        self.assertEqual(self.choices(), ['docs:recheck', 'docs:unchecked'])  # still waiting
-        self.assertIn('doc_unchecked', self.app.user_data[42])
-
-        with self.ai_check({'document_type': 'not_a_document', 'readable': True, 'confidence': 'high'}):
-            await self.tap('docs:recheck')
-        self.assertEqual(self.edit.call_args.kwargs['text'],
-                         "❌ This file doesn't look like «Photo 3×4 cm» — it looks like a picture, not a document. "
-                         "It was not saved. Please send «Photo 3×4 cm».")
-        self.assertNotIn('photo_3x4', self.submission().documents)
-        self.assertNotIn('doc_unchecked', self.app.user_data[42])
-        self.assertEqual(self.app.user_data[42]['doc_pending']['type'], 'photo_3x4')  # the right photo can follow
-
-        await self.checked_upload('photo_3x4', TimeoutError('busy'), photo=True)
-        with self.ai_check({'document_type': 'portrait_photo', 'readable': True, 'confidence': 'high'}):
-            await self.tap('docs:recheck')
-        self.assertIn('«Photo 3×4 cm» uploaded', self.last_text())
-        self.assertIn('photo_3x4', self.submission().documents)
 
     async def test_an_old_check_again_button_does_nothing(self):
+        """Buttons from messages sent before this change are still in old chats."""
         await self.start_checklist()
-        await self.checked_upload('photo_3x4', TimeoutError('busy'), photo=True)
-        self.app.user_data[42]['doc_unchecked']['at'] -= documents_bot.UPLOAD_TTL + 1
-        with self.ai_check({'document_type': 'portrait_photo', 'readable': True, 'confidence': 'high'}) as model:
-            await self.tap('docs:recheck')
-        model.assert_not_called()
-        self.assertIn('no longer waiting', self.answer.call_args.kwargs['text'])
-        self.assertNotIn('photo_3x4', self.submission().documents)
+        for action in ('docs:recheck', 'docs:unchecked'):
+            with self.subTest(action=action):
+                with self.ai_check({'document_type': 'portrait_photo', 'readable': True, 'confidence': 'high'}) as model:
+                    await self.tap(action)
+                model.assert_not_called()
+                self.assertTrue(self.answer.call_args.kwargs['show_alert'])
+                self.assertIn('no longer waiting', self.answer.call_args.kwargs['text'])
+                self.assertNotIn('photo_3x4', self.submission().documents)
 
     async def test_missing_checklist_file_is_explained(self):
         self.link_portal()
