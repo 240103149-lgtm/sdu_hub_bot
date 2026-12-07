@@ -73,7 +73,7 @@
     (PLAN.floors[f] || []).forEach((item) => {
       const pts = pairs(item.p);
       if (pts.length < 3) return;
-      shapes[f].push({ id: 's' + serial++, floor: f, k: item.k, b: item.b, n: item.n || null, pl: item.pl || null,
+      shapes[f].push({ id: 's' + serial++, floor: f, k: item.k, b: item.b, n: item.n || null, n2: item.n2 || null, pl: item.pl || null,
         pts, c: centroid(pts), bb: bounds(pts) });
     });
   });
@@ -94,7 +94,8 @@
 
   const codeOf = (text) => String(text || '').toUpperCase().replace(/[А-ЯЁІҺ]/g, (c) => CYRILLIC[c] || c).replace(/[\s._\-–—·]/g, '');
   const placeName = (key) => (t('mapPlaces') || {})[key] || key;
-  const findCode = (code) => allShapes().find((s) => s.n === code) || null;
+  // One large room can have two numbers: "I110, I111", as in the timetable.
+  const roomName = (s) => [s.n, s.n2].filter(Boolean).join(', ');
 
   /* A room the plan does not draw (H01, H111): its block and floor. */
   function roughRoom(code) {
@@ -106,7 +107,7 @@
   }
 
   function search(query) {
-    const code = codeOf(query);
+    const code = codeOf(String(query || '').split(',')[0]);  // "I 110, I 111" in the timetable
     const text = String(query || '').trim().toLocaleLowerCase();
     if (!code && !text) return [];
     const hits = [];
@@ -114,7 +115,7 @@
     const add = (score, entry) => { if (!seen.has(entry.key)) { seen.add(entry.key); hits.push([score, entry]); } };
     allShapes().forEach((s) => {
       if (s.n) {
-        const keys = [s.n, s.alias].filter(Boolean);
+        const keys = [s.n, s.n2, s.alias].filter(Boolean);
         let score = 0;
         if (keys.includes(code)) score = 100;
         else if (code.length >= 2 && keys.some((k) => k.startsWith(code))) score = 60 - s.n.length;
@@ -156,21 +157,23 @@
   // (dy) so they are centred: Safari ignores dominant-baseline on a <tspan>, which used to
   // push a barrel's room code into its name.
   const CENTER = '0.35em';
-  const TWO_LINES = '-1';   // a barrel's name above the middle (px, 13px font) ...
-  const SECOND_LINE = '11'; // ... and its room code below it
+  // Two lines, in px: the baseline of the first one, the distance to the second one.
+  const BARREL_LINES = ['-1', '11'];  // "A1" and under it "D117"
+  const ROOM_LINES = ['-2.5', '13'];  // "I110" and under it "I111"
 
   function addLabel(text, planPoint, size, options = {}) {
     const node = svgEl('text', { class: 'map-label' + (options.className ? ' ' + options.className : ''), 'text-anchor': 'middle', dy: CENTER }, labelLayer);
     node.textContent = text;
+    const lines = options.ring ? BARREL_LINES : ROOM_LINES;
     let sub = null;
     if (options.sub) {
-      sub = svgEl('tspan', { x: '0', dy: SECOND_LINE, class: 'map-sublabel' }, node);
+      sub = svgEl('tspan', { x: '0', dy: lines[1], class: 'map-sublabel' }, node);
       sub.textContent = options.sub;
       sub.style.display = 'none';
     }
     const [vx, vy] = toView(planPoint);
     const [w, h] = size;
-    labels.push({ node, sub, subShown: false, at: [vx, vy], w, h, tw: text.length * (options.big ? 9 : 7.2) + 8, th: 16,
+    labels.push({ node, sub, subShown: false, firstLine: lines[0], at: [vx, vy], w, h, tw: text.length * (options.big ? 9 : 7.2) + 8, th: sub ? 28 : 16,
       ring: !!options.ring, always: !!options.always, shape: options.shape || null, block: options.block || null });
     return node;
   }
@@ -199,7 +202,7 @@
       if (text) {
         const [x0, y0, x1, y1] = s.bb;
         const size = orient === 'h' ? [x1 - x0, y1 - y0] : [y1 - y0, x1 - x0];
-        s.label = addLabel(text, s.c, size, { shape: s, sub: s.k === 'barrel' ? s.n : '', ring: s.k === 'barrel', className: 'k-' + s.k });
+        s.label = addLabel(text, s.c, size, { shape: s, sub: s.k === 'barrel' ? s.n : s.n2, ring: s.k === 'barrel', className: 'k-' + s.k });
       } else s.label = null;
     });
     // On the upper floors the barrels' roofs, so the building still reads.
@@ -231,12 +234,15 @@
         const across = label.w * scale;
         show = chosen || across >= 16;
         withSub = chosen || across >= 44;
-      } else show = label.always || chosen || (label.w * scale >= label.tw && label.h * scale >= label.th);
+      } else {
+        show = label.always || chosen || (label.w * scale >= label.tw && label.h * scale >= label.th);
+        withSub = show;  // both numbers of a room, or none
+      }
       if (label.block && !zoomedOut) show = scale < fit * 3.5;  // the block letters fade as rooms appear
       if (label.sub && withSub !== label.subShown) {
         label.subShown = withSub;
         label.sub.style.display = withSub ? '' : 'none';
-        label.node.setAttribute('dy', withSub ? TWO_LINES : CENTER);
+        label.node.setAttribute('dy', withSub ? label.firstLine : CENTER);
       }
       label.node.style.display = show ? '' : 'none';
       if (show) label.node.setAttribute('transform', `translate(${(label.at[0] * scale + tx).toFixed(1)} ${(label.at[1] * scale + ty).toFixed(1)})`);
@@ -485,7 +491,7 @@
     const block = s ? s.b : selected.poi ? selected.poi.b : selected.block;
     const level = selected.floor;
     let title = selected.code || '';
-    if (s) title = s.k === 'barrel' ? s.n : s.pl ? placeName(s.pl) : s.n || '';
+    if (s) title = s.pl ? placeName(s.pl) : roomName(s);
     if (selected.poi) title = placeName(selected.poi.pl);
     const badge = add('span', 'map-sheet-block b-' + block, block);
     badge.setAttribute('aria-hidden', 'true');
@@ -563,7 +569,7 @@
       mark.className = 'map-result-block b-' + block;
       mark.textContent = block;
       const name = document.createElement('strong');
-      name.textContent = s ? (s.k === 'barrel' ? s.n + ' · ' + s.alias : s.pl ? placeName(s.pl) : s.n) : entry.poi ? placeName(entry.poi.pl) : entry.rough.code;
+      name.textContent = s ? (s.k === 'barrel' ? s.n + ' · ' + s.alias : s.pl ? placeName(s.pl) : roomName(s)) : entry.poi ? placeName(entry.poi.pl) : entry.rough.code;
       const where = document.createElement('span');
       where.textContent = t('mapFloorN').replace('{floor}', level) + (entry.rough ? ' · ' + t('mapRough') : '');
       button.append(mark, name, where);

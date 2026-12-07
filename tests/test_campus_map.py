@@ -27,6 +27,23 @@ def plan():
     return json.loads(source.split('window.SDU_PLAN = ', 1)[1].rsplit(';', 1)[0])
 
 
+def numbers(items):
+    """Room numbers of plan items; one large room can have two ("n2")."""
+    return [item[key] for item in items for key in ('n', 'n2') if item.get(key)]
+
+
+def corners(flat):
+    return list(zip(flat[0::2], flat[1::2]))
+
+
+def inside(point, polygon):
+    (x, y), hit = point, False
+    for (ax, ay), (bx, by) in zip(polygon, polygon[1:] + polygon[:1]):
+        if (ay > y) != (by > y) and x < (bx - ax) * (y - ay) / (by - ay) + ax:
+            hit = not hit
+    return hit
+
+
 class PlanDataTests(unittest.TestCase):
     def setUp(self):
         self.plan = plan()
@@ -43,29 +60,41 @@ class PlanDataTests(unittest.TestCase):
 
     def test_every_wing_has_rooms_01_to_08_on_every_floor(self):
         for floor, items in self.plan['floors'].items():
-            numbers = {item['n'] for item in items if item.get('n')}
+            drawn = numbers(items)
+            self.assertEqual(len(drawn), len(set(drawn)), floor)  # no number twice
             for block in 'DEFGH':
                 for room in range(1, 9):
-                    self.assertIn(f'{block}{floor}{room:02d}', numbers)
+                    self.assertIn(f'{block}{floor}{room:02d}', drawn)
 
-    def test_block_i_is_a_wing_east_of_h(self):
-        # Students: block I is a wing like D-H, after H; the timetable has rooms up to I_13.
-        def box(items):
-            xs = [x for item in items for x in item['p'][0::2]]
-            return min(xs), max(xs)
+    def test_block_i_is_a_wing_and_three_rooms_across_the_hall(self):
+        # The university's campus map: after H, a wing like D-H and, across the hall, one room,
+        # a large one with two numbers ("I 110, I 111" in the timetable) and one room.
+        across = {'1': ['I109', 'I110', 'I111', 'I112'], '2': ['I210', 'I211', 'I212', 'I213'],
+                  '3': ['I309', 'I310', 'I311', 'I312']}
+        outline = corners(self.plan['outline'])
+        self.assertLessEqual(max(x for x, _ in outline), self.plan['w'])
         for floor, items in self.plan['floors'].items():
-            numbers = {item['n'] for item in items if item.get('n')}
-            for room in range(1, 14):
-                self.assertIn(f'I{floor}{room:02d}', numbers)
-            wing_i = [item for item in items if item.get('n', '').startswith('I')]
-            wing_h = [item for item in items if item.get('n', '').startswith('H')]
-            self.assertGreater(box(wing_i)[0], box(wing_h)[1], floor)
-            self.assertTrue(all(item.get('ap') for item in wing_i))  # marked in the data, to be checked later
-            outline = self.plan['outline']
-            self.assertGreaterEqual(max(outline[0::2]), box(wing_i)[1])  # inside the building
-            self.assertLessEqual(max(outline[0::2]), self.plan['w'])
+            rooms_i = [item for item in items if item['b'] == 'I' and item.get('n')]
+            last = int(across[floor][-1][2:])
+            self.assertEqual(sorted(numbers(rooms_i)), [f'I{floor}{n:02d}' for n in range(1, last + 1)])
+            wing_h = max(x for item in items if item['b'] == 'H' and item.get('n') for x, _ in corners(item['p']))
+            for item in rooms_i:
+                for corner in corners(item['p']):
+                    self.assertGreater(corner[0], wing_h, item['n'])
+                    self.assertTrue(inside(corner, outline), (item['n'], corner))
+            row = [item for item in rooms_i if item['n'] in across[floor]]
+            wing = [item for item in rooms_i if item not in row]
+            self.assertEqual(numbers(row), across[floor])
+            self.assertEqual([bool(item.get('n2')) for item in row], [False, True, False])
+            # The numbers grow towards H, and the hall lies between the row and the wing.
+            self.assertEqual(row, sorted(row, key=lambda item: -max(item['p'][0::2])))
+            wing_end = max(y for item in wing for y in item['p'][1::2])
+            row_start = min(y for item in row for y in item['p'][1::2])
+            hall = next(corners(item['p']) for item in items if item['b'] == 'I' and item['k'] == 'hall')
+            self.assertGreater(row_start - wing_end, 300)
+            self.assertTrue(inside((min(row[1]['p'][0::2]), row_start - 60), hall))
         timetable = {key for key in rooms.load_schedule().rooms if re.fullmatch(r'I\d{3}', key)}
-        drawn = {item['n'] for items in self.plan['floors'].values() for item in items if item.get('n')}
+        drawn = {number for items in self.plan['floors'].values() for number in numbers(items)}
         self.assertTrue(timetable and timetable <= drawn, timetable - drawn)
 
     def test_canteen_and_library_on_every_floor(self):
@@ -92,7 +121,7 @@ class PlanDataTests(unittest.TestCase):
             self.assertEqual(keys - set(names), set(), lang)
 
     def test_every_timetable_room_of_the_main_building_can_be_found(self):
-        drawn = {item['n'] for items in self.plan['floors'].values() for item in items if item.get('n')}
+        drawn = {number for items in self.plan['floors'].values() for number in numbers(items)}
         drawn |= {code for barrel in self.plan['barrels'] for code in barrel['rooms']}
         for key in rooms.load_schedule().rooms:
             match = re.fullmatch(r'([A-I])(\d{2,3})', key)
