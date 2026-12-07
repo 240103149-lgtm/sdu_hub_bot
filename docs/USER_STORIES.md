@@ -1,6 +1,6 @@
 # SDU Hub — campus events and reminders
 
-Updated: 29 November 2026. Existing US1–US13 numbering is retained; these additions are US14, US15 and US16. US4 is extended to use SDU Life.
+Updated: 7 December 2026. Existing US1–US13 numbering is retained; these additions are US14, US15 and US16. US4 is extended to use SDU Life.
 
 | Story | User story | Acceptance criteria |
 | --- | --- | --- |
@@ -33,11 +33,20 @@ The scheduler checks every 60 seconds. Delivery can be delayed by up to a check 
 
 The settings card is intentionally short. It does not display hosting diagnostics or section-selection instructions. The On/Off buttons describe saved preferences; they cannot start infrastructure that is not running.
 
+### Showing that reminders arrive (test account)
+
+`TEST_TELEGRAM_IDS` lists the Telegram user IDs of the test accounts. In such an account `/test` makes up two classes and two tasks and sends their reminders through the normal delivery code:
+
+1. At once: a class that starts in 15 minutes and a task due in 12 hours.
+2. Three minutes later the second class and task reach 15 minutes and 12 hours. Only the scheduled check sends these two, so they prove that the scheduler runs; if it does not, the card shows ❌ and the time of the last check.
+
+The test works at any hour and outside the teaching term, and it leaves the account's own sign-ins and `/notify` settings alone. With Redis, a readable copy (made-up items, expected and actual reminder times, reminder switches) is saved as `sduhub:test:<Telegram ID>`: Vercel → project → Storage → the Redis database → Browser. Every other record stays encrypted. Anyone else who sends `/test` only sees their own Telegram ID.
+
 ### Hosting boundary
 
 **Vercel serves the website and webhook requests but does not run a persistent scheduler.** `notifications.install()` deliberately skips Vercel, and its temporary filesystem cannot retain subscriptions between cold starts.
 
-The serverless implementation (23.11.2026) therefore uses a durable shared datastore, a scheduled trigger and coordinated delivery: with Redis connected (Vercel → Storage → Upstash for Redis), `bot_store.py` keeps each student's encrypted `user_data` in Redis, `.github/workflows/reminders.yml` calls `/api/cron/reminders` every 5 minutes (optionally authenticated with `CRON_SECRET`), and every reminder is claimed in Redis (`SET NX`) before it is sent. Without Redis the endpoint answers "skipped" and `/notify` says delivery is paused. Details: README, "Ескертулер Vercel-де". A persistent host with `python bot.py` keeps working as before.
+The serverless implementation (23.11.2026) therefore uses a durable shared datastore, a scheduled trigger and coordinated delivery: with Redis connected (Vercel → Storage → Upstash for Redis), `bot_store.py` keeps each student's encrypted `user_data` in Redis, `.github/workflows/reminders.yml` calls `/api/cron/reminders` (scheduled every 5 minutes, but GitHub starts it only a few times a day, so add a real scheduler such as cron-job.org; optionally authenticated with `CRON_SECRET`), and every reminder is claimed in Redis (`SET NX`) before it is sent. Without Redis the endpoint answers "skipped" and `/notify` says delivery is paused. Details: README, "Ескертулер Vercel-де". A persistent host with `python bot.py` keeps working as before.
 
 ### Timetable validity
 

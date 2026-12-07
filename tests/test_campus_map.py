@@ -119,6 +119,14 @@ class PlanDataTests(unittest.TestCase):
             source = (STATIC / name).read_text(encoding='utf-8')
             self.assertIsNone(re.search(r'\.(inner|outer)HTML\b|insertAdjacentHTML|document\.write', source), name)
 
+    def test_dragging_the_map_does_not_close_the_mini_app(self):
+        # Telegram closes a mini app on a vertical swipe, the same move that drags the plan:
+        # the swipe is off on the map and on again in every other tab.
+        source = (STATIC / 'app.js').read_text(encoding='utf-8')
+        show_tab = source.split('function showTab(name) {', 1)[1].split('\n  }\n', 1)[0]
+        self.assertIn('telegramEvent("web_app_setup_swipe_behavior", { allow_vertical_swipe: name !== "map" });', show_tab)
+        self.assertIn('if (name === "map") telegramEvent("web_app_expand");', show_tab)
+
 
 class MapPageTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):

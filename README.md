@@ -1,5 +1,16 @@
 # University AI Knowledge Hub — Telegram бот + сайт
 
+## 07.12.2026 — ботта тест аккаунт (`/test`), карта мини қосымшада жабылмайды
+
+- **Тест аккаунт ботта** (`reminder_demo.py`, `reminder_demo_bot.py`). Сабаққа 15 минут, дедлайнға 12 сағат қалғанда ескерту келетінін ойдан шығарылған кесте мен тапсырма арқылы көрсетеді.
+  - Қосу: сол аккаунттан ботқа `/test` деп жазыңыз, бот Telegram ID-ін айтады. Оны Vercel → Settings → Environment Variables → `TEST_TELEGRAM_IDS` мәніне қойып (бірнешеу болса, үтірмен бөліп), Redeploy жасаңыз. Содан кейін `/test` сол аккаунттың мәзірінде де шығады.
+  - `/test` басқанда екі ескерту бірден келеді: 15 минуттан кейінгі сабақ және 12 сағаттан кейінгі дедлайн. 3 минуттан кейін тағы екеуі келуі керек. Соңғы екеуін тек автоматты тексеру жібереді, сондықтан олар оның шынымен істеп тұрғанын көрсетеді.
+  - Карточка әр ескертудің келген уақытын (✅), күтіліп тұрғанын (⏳) немесе келмегенін (❌) және соңғы автоматты тексерудің уақытын жазады.
+  - Ескертудің мәтіні мен жіберу коды барлық студентке ортақ. Аккаунттың өз MySDU/Moodle кіруі мен `/notify` баптауы өзгермейді. MySDU не Moodle қосылмаған болса, ойдан шығарылған сабақтар мен тапсырмалар 12 сағат бойы `/schedule` пен `/deadline` ішінде де көрінеді.
+  - **Базадағы мәндері:** Vercel → жоба → Storage → Redis базасы → **Browser** → `sduhub:test:<Telegram ID>` (Owner рөлі керек). Онда кесте, тапсырмалар, әр ескертудің күтілген және келген уақыты бар. Базада оқылатын студент жазбасы тек осы: басқалардың бәрі, тест аккаунттың кіру деректері де, бұрынғыдай шифрланған. Көшірме 30 күннен кейін өшеді.
+- **Карта мини қосымшада жабылып қалмайды.** Telegram мини қосымшаны тігінен сырғытқанда жабады, ал картаны сүйреу де дәл сондай қимыл. Енді «Карта» ашық тұрғанда сайт Telegram-нан бұл қимылды өшіруді сұрайды (`web_app_setup_swipe_behavior`), басқа бөлімде қайта қосады. Қосымшаны жоғарғы жолағынан әлі де жабуға болады. Telegram-ның 2024 жылғы шілдеден ескі нұсқаларында бұл баптау жоқ.
+- **Автоматты тексеру тым сирек жүреді.** GitHub Actions-тағы «әр 5 минут» кестесі 24 қараша мен 7 желтоқсан арасында 34 рет қана іске қосылған, аралары 4,6–26 сағат. Сондықтан сабақ ескертулері уақытында келмейді. Шешімі төменде: «Ескертулер Vercel-де» → cron-job.org.
+
 ## 06.12.2026 — жаңа дизайн, кампус картасы, «Есте сақтау», тест аккаунт, «Көмек»
 
 - **Жаңа дизайн.** Сайт KBTU App сайтының «Liquid Glass» стилінде қайта жасалды. Тек идеясы алынды: олардың коды BSL 1.1 лицензиясында, сондықтан ештеңе көшірілген жоқ. Әдепкі тақырып қараңғы, жоғарғы ☾/☀ батырмасы жарық тақырыпқа ауыстырады. Жоғарыда шыны «капсула» тұрады, ал телефонда төменде қалқымалы мәзір мен бөлек ✦ Ассистент батырмасы шығады. `prefers-reduced-motion` ескеріледі.
@@ -18,7 +29,7 @@
   - Кілт тек студенттің браузерінде тұрады (HttpOnly cookie `sdu_web_vault`, 180 күн). Сондықтан оны команда да, базаның көшірмесі бар адам да аша алмайды.
   - Сессия біткенде сайт өзі қайта кіреді. MySDU поштаға код сұраса, тек кодты енгізу керек.
   - «Ажырату», құпия сөздің өзгеруі немесе «Есте сақтау» белгісінсіз қайта кіру жазбаны өшіреді. Redis жоқ болса, бұл белгі мүлде көрсетілмейді.
-- **Тест аккаунт** (`demo_account.py`, тек сайтта):
+- **Тест аккаунт** (`demo_account.py`, тек сайтта; боттағысы — 07.12.2026 жазбасында):
   - MySDU немесе Moodle-ге `000000000` / `sdu-hub-demo` деп кірсеңіз, университетке қосылмай-ақ үлгі деректер шығады: кесте, дедлайндар, бағалар. Ассистент те соларды көреді.
   - Тест аккаунттың ештеңесі базаға жазылмайды.
   - Мәндерін `DEMO_ACCOUNT_ID` / `DEMO_ACCOUNT_PASSWORD` арқылы ауыстыруға, ал `DEMO_ACCOUNT_PASSWORD=off` арқылы өшіруге болады.
@@ -650,8 +661,9 @@ repeat reminders, so on Vercel delivery needs durable state:
    cannot be read, the update runs from memory and nothing is written back.
    Students with a reminder switched on are kept in a Redis set.
 3. **The check.** `.github/workflows/reminders.yml` POSTs
-   `/api/cron/reminders` every 5 minutes (GitHub may start it a few minutes
-   late; any other scheduler, e.g. cron-job.org every minute, works too).
+   `/api/cron/reminders`. It is scheduled every 5 minutes, but GitHub delays and
+   drops scheduled runs: from 24 November to 7 December 2026 it ran 34 times, 4.6
+   to 26 hours apart. 15-minute class reminders need a real scheduler (below).
    `notifications.durable_tick` reads the subscribed records, works on copies,
    and merges back only its own results for the same session. Every message is
    first claimed with `SET NX` in Redis, so overlapping checks, the "enable"
@@ -663,7 +675,19 @@ repeat reminders, so on Vercel delivery needs durable state:
 4. **Honest status.** Without Redis, or when no check has finished in the last
    20 minutes, `/notify` adds "Automatic reminders are currently paused…", and
    the assistant is told delivery is paused. A button showing On is a
-   preference, not proof of a running scheduler.
+   preference, not proof of a running scheduler. `/test` in the test account
+   (`TEST_TELEGRAM_IDS`) is that proof: its second part is sent only by the check.
+
+**Минут сайын тексеруді қосу (cron-job.org, тегін):**
+
+1. https://cron-job.org сайтында тіркеліп, жаңа cronjob жасаңыз.
+2. URL: `https://sdu-hub-bot.vercel.app/api/cron/reminders`. Кестесі: минут сайын.
+3. Vercel-де `CRON_SECRET` қойылған болса ғана: cronjob-тың қосымша баптауындағы
+   Headers ішіне `Authorization` → `Bearer <CRON_SECRET мәні>` қосыңыз.
+4. Сақтаңыз да, ботта `/test` басыңыз. 3–4 минуттан кейін «🔄 Нәтижені жаңарту»
+   төрт ескертудің де ✅ екенін көрсетуі керек.
+
+Бір минутта екі рет шақырылса да (GitHub пен cron-job.org қатар), ескерту қайталанбайды.
 
 
 ### Assistant service access

@@ -664,9 +664,10 @@
     if ('ResizeObserver' in window) {
       new ResizeObserver(() => {
         if (!root.offsetParent) return;
-        const before = box.width;
+        const before = box;
         measure();
-        if (!fitted || Math.abs(before - box.width) > 1) {
+        // Taller: the Telegram mini app was expanded. Only shorter: the on-screen keyboard, the map stays.
+        if (!fitted || Math.abs(before.width - box.width) > 1 || box.height > before.height + 1) {
           const wasFit = Math.abs(scale - fit) < 1e-9;
           chooseOrientation();
           if (wasFit) fitView();

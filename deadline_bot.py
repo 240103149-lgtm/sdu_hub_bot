@@ -42,6 +42,7 @@ import core
 import i18n
 import login_guard
 import moodle
+import reminder_demo
 from moodle import MoodleError
 from telegram_bot import keep_typing, user_lang, tg_len
 
@@ -195,7 +196,8 @@ async def _send_deadlines(bot, chat_id: int, context, user_id: int, lang: str) -
     session = context.user_data.get("moodle")
     typing = asyncio.create_task(keep_typing(bot, chat_id))
     try:
-        deadlines = await moodle.fetch_deadlines(session or {})
+        # The made-up tasks of the test account after /test; nobody else has any.
+        deadlines = reminder_demo.tasks(context.user_data, lang) or await moodle.fetch_deadlines(session or {})
         pages = render_pages(deadlines, lang)
     except MoodleError as exc:
         if exc.key == "session_expired":
@@ -220,7 +222,7 @@ async def cmd_deadline(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
     lang = user_lang(update, context)
     _close_flow(update.effective_user.id, context)
 
-    if context.user_data.get("moodle"):
+    if context.user_data.get("moodle") or reminder_demo.tasks(context.user_data, lang):
         await _send_deadlines(context.bot, update.effective_chat.id, context, update.effective_user.id, lang)
         return ConversationHandler.END
 

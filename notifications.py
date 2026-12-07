@@ -32,6 +32,7 @@ import bot_store
 import core
 import i18n
 import moodle
+import reminder_demo
 import rooms
 import saved_schedule
 import student_schedule
@@ -171,12 +172,52 @@ def deadline_key(item: moodle.Deadline) -> str:
     return "deadline:" + hashlib.sha256(raw.encode()).hexdigest()
 
 
-async def check_user(app, user_id: int, now: datetime) -> None:
+def _class_text(labels, title: str, start: str, room: str) -> str:
+    return labels["class_message"].format(course=title, time=start, room=room or labels["tbc"])
+
+
+def _deadline_text(labels, course: str, title: str, due: int, stamp: int) -> str:
+    hours, minutes = divmod(max(1, (due - stamp) // 60), 60)
+    return labels["deadline_message"].format(
+        course=course, title=title, due=f"{datetime.fromtimestamp(due, rooms.CAMPUS_TZ):%d.%m.%Y %H:%M}",
+        hours=hours, minutes=minutes)
+
+
+def _test_messages(data, labels, lang: str, stamp: int) -> list[tuple]:
+    """The due reminders of a test account's running test (reminder_demo.py). What is
+    remembered as the event time is when they were sent: /test shows it."""
+    messages = []
+    for item in reminder_demo.due(data, stamp, lang):
+        if item["kind"] == "class":
+            text = _class_text(labels, item["title"], item["start"], item["room"])
+        else:
+            text = _deadline_text(labels, item["course"], item["title"], item["at"], stamp)
+        messages.append((item["key"], stamp, text, item["key"]))
+    return messages
+
+
+def _user_lock(user_id: int) -> asyncio.Lock:
     # A settings click and the minute job can overlap; serialize one student's
     # fetch/send/persist decisions so they cannot send the same event twice.
     locks = _user_locks.setdefault(asyncio.get_running_loop(), {})
-    async with locks.setdefault(user_id, asyncio.Lock()):
+    return locks.setdefault(user_id, asyncio.Lock())
+
+
+async def check_user(app, user_id: int, now: datetime) -> None:
+    async with _user_lock(user_id):
         await _check_user(app, user_id, now)
+
+
+async def check_test(app, user_id: int, now: datetime) -> None:
+    """Right after /test: send the test reminders that are due, and nothing else."""
+    if _turned_off():
+        return
+    async with _user_lock(user_id):
+        data = app.user_data[user_id]
+        lang = core.normalize_lang(data.get("lang", "en"))
+        await _deliver(app, user_id, now, _test_messages(
+            data, i18n.section(lang, "notifications"), lang, int(now.timestamp())))
+    await app.update_persistence()
 
 
 async def _check_user(app, user_id: int, now: datetime) -> None:
@@ -190,7 +231,7 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
     for key in list(sent):
         if sent[key] < stamp - 86400:
             del sent[key]
-    messages = []
+    messages = _test_messages(data, labels, lang, stamp)
     skipped = {}  # larger lead times already passed: remembered as sent, not sent
     portal = data.get("portal")
     portal_ok = None  # True: MySDU answered; False: it failed (an outage)
@@ -217,8 +258,8 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
             log.warning("Class reminders skipped: timetable unavailable")
         try:
             for item in upcoming_personal(raw, now, leads(data, "class")):
-                messages.append((item["key"], item["at"], labels["class_message"].format(
-                    course=item["title"], time=item["start"], room=item["room"] or labels["tbc"]), item["key"]))
+                messages.append((item["key"], item["at"], _class_text(
+                    labels, item["title"], item["start"], item["room"]), item["key"]))
                 skipped.update({key: item["at"] for key in item["skip"]})
         except (rooms.ScheduleError, OSError, ValueError, KeyError):
             log.warning("Class reminders skipped: timetable unavailable")
@@ -251,12 +292,9 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
                 remaining = item.due - stamp
                 lead, passed = due_lead(remaining, chosen, 3600)
                 if lead is not None and item.kind.lower() in ("", "due", "close"):
-                    due = datetime.fromtimestamp(item.due, rooms.CAMPUS_TZ)
-                    hours, minutes = divmod(max(1, remaining // 60), 60)
                     key = _lead_key(deadline_key(item), lead, "deadline")
-                    messages.append((key, item.due, labels["deadline_message"].format(
-                        course=item.course, title=item.title, due=f"{due:%d.%m.%Y %H:%M}",
-                        hours=hours, minutes=minutes), key))
+                    messages.append((key, item.due, _deadline_text(
+                        labels, item.course, item.title, item.due, stamp), key))
                     skipped.update({_lead_key(deadline_key(item), other, "deadline"): item.due for other in passed})
         except moodle.MoodleError as exc:
             if exc.key == "session_expired" and data.get("moodle") == session:
@@ -283,6 +321,14 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
             log.warning("Announcement alerts skipped: no source available")
     for key, event_time in skipped.items():
         sent.setdefault(key, event_time)
+    await _deliver(app, user_id, now, messages, portal)
+
+
+async def _deliver(app, user_id: int, now: datetime, messages: list[tuple], portal=None) -> None:
+    """Send the collected (key, event time, text, claim), each once. `portal`: the MySDU
+    session the class reminders were made from."""
+    data = app.user_data[user_id]
+    sent = data.setdefault("reminders_sent", {})
     store = bot_store.current()
     for key, event_time, text, claim in messages:
         if key.startswith("class:") and (not enabled(data, "class_notifications") or data.get("portal") != portal):
@@ -316,6 +362,8 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
             continue
         sent[key] = event_time
     app.mark_data_for_update_persistence(user_ids=[user_id])
+    if reminder_demo.running(data, int(now.timestamp())):
+        await reminder_demo.publish(user_id, data, now)
 
 
 async def _release(store, claim, claimed):

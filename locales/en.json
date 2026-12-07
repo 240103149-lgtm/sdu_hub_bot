@@ -40,7 +40,8 @@
     "account": "My account",
     "review": "Documents to review",
     "notify": "Reminders",
-    "admin": "Administrator inbox"
+    "admin": "Administrator inbox",
+    "test": "Reminder test"
   },
   "home": {
     "deadline": "📅 Deadlines",
@@ -817,5 +818,30 @@
     "admin_how": "Reply to a ticket message to answer it, or send /reply T-XXXXX text.",
     "source_web": "website",
     "source_telegram": "Telegram"
+  },
+  "reminder_test": {
+    "mark": "test",
+    "title": "🧪 Reminder test",
+    "intro": "These classes and tasks are made up. The bot sends the reminders the way it does for every student.",
+    "part_now": "1. Reminders that arrive at once:",
+    "part_auto": "2. Reminders that the automatic check sends by itself:",
+    "class_line": "📚 {time} · {title} · {room}",
+    "task_line": "⏰ {time} · {title}",
+    "class_sent": "✅ The reminder arrived at {time}: {left} before the class",
+    "task_sent": "✅ The reminder arrived at {time}: {left} before the deadline",
+    "waiting": "⏳ The reminder should arrive at about {time}",
+    "missed": "❌ The reminder did not arrive. It was expected at {time}",
+    "every_minute": "⚙️ The automatic check runs every minute.",
+    "last_check": "⚙️ Last automatic check: {time}",
+    "never": "none in the last 24 hours",
+    "paused": "⚠️ The automatic check is not running now. For the reminders of part 2 to arrive, a service has to start it every minute (README, «Ескертулер Vercel-де»).",
+    "turned_off": "⚠️ Reminders are switched off (REMINDERS_ENABLED=off), so no test message is sent.",
+    "stored": "🗄 Values in the database: Vercel → Storage → Redis → Browser → {key}",
+    "refresh": "🔄 Refresh the result",
+    "restart": "▶️ Start again",
+    "over": "🧪 The result of this test is no longer kept. Start a new one.",
+    "timetable_note": "🧪 The made-up timetable of the test account.",
+    "not_tester": "🧪 /test only works in the test account.\n\nYour Telegram ID: {id}\n\nTo make this account the test account, add the ID to the TEST_TELEGRAM_IDS variable in Vercel and redeploy.",
+    "copy_about": "SDU Hub test account. The classes and tasks are made up. This is a copy to look at; the bot does not read it. settings: the account's own /notify settings, which do not affect the test."
   }
 }

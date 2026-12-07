@@ -15,7 +15,8 @@ Without such a database nothing changes: the bot keeps its in-memory state
 and PicklePersistence exactly as before.
 
 Records are Fernet-encrypted JSON. Portal cookies and the Moodle token are as
-sensitive as passwords, so nothing readable is ever written to Redis.
+sensitive as passwords, so no record is ever readable in Redis. The one readable
+value is the test account's made-up reminder test (reminder_demo.publish).
 """
 from __future__ import annotations
 
@@ -102,8 +103,9 @@ def dump(data: dict) -> str:
 
 def subscribed(data: dict) -> bool:
     """True if the scheduled check has anything to do for this student."""
+    testing = (data.get("reminder_test") or {}).get("until", 0) > time.time()  # reminder_demo.py
     return bool((data.get("class_notifications") or data.get("deadline_notifications")
-                 or data.get("announcement_notifications") or data.get("portal_watch"))
+                 or data.get("announcement_notifications") or data.get("portal_watch") or testing)
                 and not data.get("reminders_blocked"))
 
 

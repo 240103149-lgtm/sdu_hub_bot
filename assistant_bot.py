@@ -53,6 +53,7 @@ import grade_bot
 import i18n
 import login_guard
 import moodle
+import reminder_demo
 import rooms
 import service_data
 import rooms_bot
@@ -173,8 +174,11 @@ class TelegramToolbox:
         self.context.user_data["schedule_search"] = query
         card, keyboard = await notifications_bot.personal_schedule_card(self.context.user_data, lang, query)
         self.cards.append(Card(card, keyboard))
-        items = await notifications_bot.notifications.personal_classes(self.context.user_data) if self.context.user_data.get("portal") else []
-        return assistant.ToolResult({"portal_linked": bool(self.context.user_data.get("portal")),
+        portal = self.context.user_data.get("portal")
+        # Without MySDU: nothing, or the test account's made-up classes after /test.
+        items = (await notifications_bot.notifications.personal_classes(self.context.user_data) if portal
+                 else reminder_demo.timetable(self.context.user_data, lang))
+        return assistant.ToolResult({"portal_linked": bool(portal or items),
                                      "classes": items, "timezone": "Asia/Almaty",
                                      "note": "Personal classes come from MySDU automatically. Never request section selection."},
                                     summary="[shown: personal MySDU timetable or sign-in button]")
@@ -271,10 +275,11 @@ class TelegramToolbox:
         if not self.private:
             return self._private_only(lang)
         session = self.context.user_data.get("moodle")
-        if not session:
+        made_up = reminder_demo.tasks(self.context.user_data, lang)  # the test account after /test
+        if not session and not made_up:
             return assistant.ToolResult({}, auth="moodle")
         try:
-            items = await moodle.fetch_deadlines(session)
+            items = made_up or await moodle.fetch_deadlines(session)
         except MoodleError as exc:
             if exc.key == "session_expired":
                 self.context.user_data.pop("moodle", None)

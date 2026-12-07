@@ -14,6 +14,14 @@
         headers: { 'Content-Type': 'application/json', 'X-SDU-Hub': '1' }, body: JSON.stringify({ init_data: initData }) });
     } catch { /* the site still works; the student can sign in by hand */ }
   })();
+  // An event for the Telegram app around the mini app (core.telegram.org/api/web-events).
+  // In an ordinary browser there is nobody to tell.
+  function telegramEvent(name, data = '') {
+    try {
+      if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent(name, JSON.stringify(data));
+      else if (window.parent !== window) window.parent.postMessage(JSON.stringify({ eventType: name, eventData: data }), 'https://web.telegram.org');
+    } catch { /* an old Telegram version */ }
+  }
   const history = [];
   let busy = false;
   let chatEpoch = 0;
@@ -193,6 +201,10 @@
       if (b.dataset.view === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });
     document.body.dataset.view = name;
+    // Telegram closes a mini app that is swiped down. On the map the same move drags the plan,
+    // so there the swipe is off and the app is full height; its header still closes it.
+    if (name === "map") telegramEvent("web_app_expand");
+    telegramEvent("web_app_setup_swipe_behavior", { allow_vertical_swipe: name !== "map" });
     if (name === "guide" && !guideLoaded) loadGuide();
     if (name === "map") openMap();
     window.scrollTo({ top: 0, behavior: "instant" });

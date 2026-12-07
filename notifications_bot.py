@@ -9,6 +9,7 @@ import i18n
 import rooms
 import grade
 import notifications
+import reminder_demo
 import saved_schedule
 from telegram_bot import reply, user_lang
 
@@ -158,6 +159,9 @@ async def on_settings(update, context):
 async def personal_schedule_card(data, lang, query="", page=0):
     t = labels(lang)
     if not data.get("portal"):
+        made_up = reminder_demo.timetable(data, lang)  # the test account after /test
+        if made_up:
+            return _schedule_lines(t, made_up, page, reminder_demo.texts(lang)["timetable_note"])
         return t["connect_for_schedule"], InlineKeyboardMarkup([
             [InlineKeyboardButton(t["connect_portal"], callback_data="notify:link_portal")],
             [InlineKeyboardButton(t["settings"], callback_data="notify:home")],
@@ -184,9 +188,9 @@ async def personal_schedule_card(data, lang, query="", page=0):
     return _schedule_lines(t, items, page)
 
 
-def _schedule_lines(t, items, page):
+def _schedule_lines(t, items, page, source=None):
     page = max(0, min(page, max(0, (len(items) - 1) // 8)))
-    lines = [t["schedule"], t["portal_schedule"]]
+    lines = [t["schedule"], source or t["portal_schedule"]]
     for item in items[page * 8:(page + 1) * 8]:
         lines += ["", f"{item['day']} {item['start']}–{item.get('end') or '?'} · "
                   f"{item.get('room') or t['tbc']}\n{item['course']} · {item['title']}"]

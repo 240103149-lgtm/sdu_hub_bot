@@ -294,6 +294,7 @@ def account_button(callback):
 def register_accounts(app):
     from notifications_bot import SETTINGS_PATTERN, cmd_notifications, cmd_schedule, on_settings, on_schedule
     from events_bot import cmd_events
+    from reminder_demo_bot import cmd_test
     from rooms_bot import cmd_rooms
 
     private = filters.ChatType.PRIVATE
@@ -306,7 +307,7 @@ def register_accounts(app):
         "reset": bot.cmd_reset, "guide": bot.cmd_guide,
         "rooms": cmd_rooms, "room": cmd_rooms, "events": cmd_events,
         "unlink": grade.cmd_unlink, "unlink_moodle": deadline.cmd_unlink_moodle,
-        "review": docs.cmd_review, "account": cmd_account,
+        "review": docs.cmd_review, "account": cmd_account, "test": cmd_test,
     }
     app.add_handler(ConversationHandler(
         entry_points=[

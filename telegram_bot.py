@@ -102,6 +102,7 @@ COMMAND_LABELS: dict[str, list[tuple[str, str]]] = {
 MENU_VERSION = 3
 REVIEW_LABEL: dict[str, str] = {lang: labels["review"] for lang, labels in i18n.by_lang("commands").items()}
 ADMIN_LABEL: dict[str, str] = {lang: labels["admin"] for lang, labels in i18n.by_lang("commands").items()}
+TEST_LABEL: dict[str, str] = {lang: labels["test"] for lang, labels in i18n.by_lang("commands").items()}
 
 
 def text(key: str, lang: str) -> str:
@@ -110,10 +111,11 @@ def text(key: str, lang: str) -> str:
 
 def command_menu(lang: str, user_id: int | None = None) -> list[BotCommand]:
     """The "/" menu for one chat: the five commands, plus /review for the
-    admissions staff (DOCUMENTS_REVIEWER_IDS) and /admin for the SDU Hub
-    administrators (ADMIN_IDS)."""
+    admissions staff (DOCUMENTS_REVIEWER_IDS), /admin for the SDU Hub
+    administrators (ADMIN_IDS) and /test for the test account (TEST_TELEGRAM_IDS)."""
     from documents_bot import reviewer_ids
     from help_desk import admin_ids
+    from reminder_demo import is_tester
 
     lang = core.normalize_lang(lang)
     commands = [BotCommand(name, label) for name, label in COMMAND_LABELS[lang]]
@@ -121,7 +123,17 @@ def command_menu(lang: str, user_id: int | None = None) -> list[BotCommand]:
         commands.insert(-1, BotCommand("review", REVIEW_LABEL[lang]))
     if user_id is not None and user_id in admin_ids():
         commands.insert(-1, BotCommand("admin", ADMIN_LABEL[lang]))
+    if is_tester(user_id):
+        commands.insert(-1, BotCommand("test", TEST_LABEL[lang]))
     return commands
+
+
+def menu_version(user_id: int) -> int | str:
+    """What user_data["menu_version"] should be. It differs for the test account, so its
+    menu gains (or loses) /test on the next message after TEST_TELEGRAM_IDS changes."""
+    from reminder_demo import is_tester
+
+    return f"{MENU_VERSION}-test" if is_tester(user_id) else MENU_VERSION
 
 
 # --------------------------------------------------------- text helpers ----
@@ -606,7 +618,7 @@ async def set_chat_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, lang
             command_menu(lang, update.effective_user.id),
             scope=BotCommandScopeChat(chat_id=update.effective_chat.id),
         )
-        context.user_data["menu_version"] = MENU_VERSION
+        context.user_data["menu_version"] = menu_version(update.effective_user.id)
     except TelegramError as exc:
         print(f"[bot] could not update the chat command menu: {exc}")
 
@@ -617,7 +629,7 @@ async def refresh_chat_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     chat, user = update.effective_chat, update.effective_user
     if chat is None or user is None or chat.type != "private" or context.user_data is None:
         return
-    if context.user_data.get("menu_version") == MENU_VERSION:
+    if context.user_data.get("menu_version") == menu_version(user.id):
         return
     await set_chat_menu(update, context, user_lang(update, context))
 
@@ -855,6 +867,7 @@ def build_application() -> Application:
     from rooms_bot import register_rooms
     from notifications_bot import register as register_notifications
     from help_bot import register as register_help
+    from reminder_demo_bot import register as register_reminder_demo
 
     app.add_handler(MessageHandler(filters.UpdateType.EDITED | filters.UpdateType.CHANNEL_POSTS, ignore_update), group=-3)
     app.add_handler(TypeHandler(Update, refresh_chat_menu), group=-2)
@@ -866,6 +879,7 @@ def build_application() -> Application:
     register_notifications(app)
     register_announcements(app)
     register_help(app)
+    register_reminder_demo(app)
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CommandHandler("lang", cmd_lang))
