@@ -218,6 +218,27 @@ class ConversationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('физика', answer.text)
         self.assertIn('ALWAYS call get_my_schedule', model.chats[0]['system'])
 
+    async def test_where_a_room_is_is_never_guessed(self):
+        # Live bot: "с1 бочка қайда" -> "C1 is in block C" (it is D113, block D),
+        # with no find_room call and no card. The guess is dropped, the tool runs.
+        toolbox = Toolbox(find_room=assistant.ToolResult(
+            {'found': True, 'room': 'D113', 'block': 'D', 'floor': '1', 'barrel': 'C1', 'on_plan': True},
+            summary='[shown: D113: block D, floor 1, a map button]'))
+        model = ScriptedModel(say('С1 бочка С блогында орналасқан.'),
+                              say('С1 бочка — D113, D блогы, 1-қабат.'))
+        answer = await self.ask(model, toolbox, 'с1 бочка қайда', lang='kk')
+        self.assertEqual(answer.text, 'С1 бочка — D113, D блогы, 1-қабат.')
+        self.assertEqual(toolbox.calls[0][:2], ('find_room', {'room': 'C1'}))
+        (sent,), = model.results
+        self.assertEqual(sent[1]['room'], 'D113')  # the model saw the real room
+
+        for question, room in (('с1 бочка', 'C1'), ('где находится д107', 'D107'), ('F205', 'F205'),
+                               ('Which floor is D218 on?', 'D218')):
+            self.assertEqual(assistant.asks_where_room(question), room, question)
+        for question in ('D107-де сабақ қашан', 'Где столовая?', 'Where is the canteen?',
+                         'What is in the D107 exam schedule this evening?'):
+            self.assertIsNone(assistant.asks_where_room(question), question)
+
     async def test_own_classes_without_mysdu_ask_to_sign_in_instead_of_guessing(self):
         model = ScriptedModel(say('Your next class is Calculus at 9:00 in room A101.'), say('never asked'))
         answer = await self.ask(model, Toolbox(get_my_schedule=assistant.ToolResult({}, auth='portal')),

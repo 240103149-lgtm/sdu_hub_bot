@@ -556,6 +556,7 @@ async def run(question: str, history: Sequence[Any] | None, lang: str, toolbox: 
     chat = new_chat(prompt, _history(history), text)
     answer = Answer(text="", lang=reply_lang)
     timetable_question, timetable_forced = asks_for_own_timetable(text), False
+    room_question, room_forced = asks_where_room(text), False
 
     steps = MAX_STEPS
     while steps > 0:
@@ -579,6 +580,18 @@ async def run(question: str, history: Sequence[Any] | None, lang: str, toolbox: 
             # dropped; the tool runs and the model answers again from its result.
             timetable_forced = True
             results = await _run_calls([Call(id="", name="get_my_schedule", args={})], toolbox, reply_lang, answer)
+            if results is None:
+                return answer
+            chat.add_facts(results)
+            steps = max(steps, 1)
+            continue
+        if not reply.calls and room_question and not room_forced and not answer.tools:
+            # "с1 бочка қайда" answered without find_room: the model guessed the
+            # block from the name (C1 is in block D) and named no room. The
+            # answer is dropped; the tool runs and the model answers from it.
+            room_forced = True
+            results = await _run_calls([Call(id="", name="find_room", args={"room": room_question})],
+                                       toolbox, reply_lang, answer)
             if results is None:
                 return answer
             chat.add_facts(results)
@@ -645,6 +658,27 @@ def asks_for_own_timetable(text: str) -> bool:
     model answers it without get_my_schedule, run() calls the tool for it."""
     lowered = (text or "").lower()
     return bool(_OWN_TIMETABLE.search(lowered)) and not _NOT_OWN_TIMETABLE.search(lowered)
+
+
+# "Where is ...": a question about the place of a room or a barrel.
+_WHERE = re.compile(
+    r"қайда|қай\s+(?:жер|блок|қабат|корпус)|орналас|где|как(?:ой|ом)\s+(?:этаж|блок|корпус)|находит"
+    r"|where|which\s+(?:floor|block|building)|located|бочк|barrel",
+    re.IGNORECASE)
+
+
+def asks_where_room(text: str) -> str | None:
+    """The room or barrel a "where is ..." question names (D113, C1), or None.
+    A bare name ("с1 бочка", "D107?") counts too. If the model answers it
+    without find_room, run() calls the tool for it."""
+    import room_finder
+
+    found = room_finder.find(text or "")
+    if not found:
+        return None
+    if _WHERE.search(text) or len(re.findall(r"\w+", text)) <= 3:
+        return found.get("barrel") or found["room"].split(",")[0].strip()
+    return None
 
 
 # A tool call written as text, in the forms models fall back to:
