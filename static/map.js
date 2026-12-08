@@ -97,12 +97,22 @@
   // One large room can have two numbers: "I110, I111", as in the timetable.
   const roomName = (s) => [s.n, s.n2].filter(Boolean).join(', ');
 
+  /* Timetable rooms the plan does not draw, with where they are (room_finder.OFF_PLAN).
+     Floor 0 is not drawn: the card says the floor, the map shows floor 1 of the block. */
+  const OFF_PLAN = {
+    H01: ['H', '0', 'mapHintOppositeH'], H02: ['H', '0', 'mapHintOppositeH'], H03: ['H', '0', 'mapHintOppositeH'],
+    H111: ['H', '1', 'mapHintOppositeH'], SH5: ['H', '0', 'mapHintUnderH107'],
+  };
   /* A room the plan does not draw (H01, H111): its block and floor. */
   function roughRoom(code) {
+    if (OFF_PLAN[code]) {
+      const [block, level, hint] = OFF_PLAN[code];
+      return { code, block, floor: level, hint };
+    }
     const match = /^([A-I])(\d{2,3})$/.exec(code);
     if (!match) return null;
-    const level = match[2].length === 3 ? match[2][0] : '1';
-    if (!FLOORS.includes(level)) return null;
+    const level = match[2].length === 3 ? match[2][0] : match[2][0] === '0' ? '0' : '1';
+    if (!FLOORS.includes(level) && level !== '0') return null;
     return { code, block: match[1], floor: level };
   }
 
@@ -452,9 +462,10 @@
       if (move) target = [s.bb];
     } else if (entry.rough) {
       const { block, floor: level } = entry.rough;
-      if (level !== floor) setFloor(level, true);
-      selected = { block, floor: level, code: entry.rough.code };
-      const members = shapes[level].filter((s) => s.b === block);
+      const shown = FLOORS.includes(level) ? level : '1';  // floor 0 is not drawn
+      if (shown !== floor) setFloor(shown, true);
+      selected = { block, floor: level, code: entry.rough.code, hint: entry.rough.hint };
+      const members = shapes[shown].filter((s) => s.b === block);
       const anchor = (PLAN.blocks || {})[block];
       const boxes = members.length ? members.map((s) => s.bb) : anchor ? [[anchor[0] - 300, anchor[1] - 300, anchor[0] + 300, anchor[1] + 300]] : [];
       if (move && boxes.length) target = [[Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])),
@@ -502,7 +513,10 @@
     add('p', 'map-sheet-facts', facts.join(' · '));
     const state = freeState(s ? s.n : selected.code);
     if (state) add('p', 'map-sheet-status ' + (state.free ? 'is-free' : 'is-busy'), state.text);
-    if (selected.code && !s) add('p', 'map-sheet-note', t('mapNotOnPlan').replace('{block}', block).replace('{floor}', level));
+    if (selected.code && !s) {
+      if (selected.hint) add('p', 'map-sheet-note', t(selected.hint));
+      add('p', 'map-sheet-note', t('mapNotOnPlan').replace('{block}', block).replace('{floor}', level));
+    }
     setSheet(true);
   }
   // On phones the open card spans the bottom, where the zoom buttons are: the CSS hides them meanwhile.

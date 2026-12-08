@@ -223,9 +223,23 @@ class RoomFinderTests(unittest.TestCase):
         self.assertEqual(table, {chr(code): letter for code, letter in room_finder.CYRILLIC.items()})
 
     def test_a_room_the_plan_does_not_draw_and_one_that_does_not_exist(self):
-        for query, floor in (('H111', '1'), ('H01', '1'), ('G350', '3')):
+        for query, floor in (('H111', '1'), ('H01', '0'), ('G350', '3'), ('H04', '0')):
             found = room_finder.find(query)
             self.assertEqual((found['block'], found['floor'], found['on_plan']), (query[0], floor, False), query)
+        # Timetable rooms off the plan, placed as students know them; floor 0 is not drawn.
+        for query, room, floor, place in (('H01', 'H01', '0', 'opposite rooms H101-H105'),
+                                          ('Н 03', 'H03', '0', 'opposite rooms H101-H105'),
+                                          ('H111', 'H111', '1', 'opposite rooms H101-H105'),
+                                          ('sh 5', 'SH5', '0', 'under room H107')):
+            found = room_finder.find(query)
+            self.assertEqual((found['room'], found['block'], found['floor'], found['place']), (room, 'H', floor, place), query)
+        js = (STATIC / 'map.js').read_text(encoding='utf-8')
+        table = re.search(r"const OFF_PLAN = \{(.*?)\};", js, re.S).group(1)
+        rows = re.findall(r"(\w+): \['(\w)', '(\d)', '(\w+)'\]", table)
+        self.assertEqual({code: (b, f, h) for code, b, f, h in rows}, room_finder.OFF_PLAN)  # the same places
+        for lang in ('en', 'ru', 'kk'):
+            web = json.loads((STATIC.parent / 'locales' / f'{lang}.json').read_text(encoding='utf-8'))['web']
+            self.assertTrue(all(web.get(hint) for _, _, hint in room_finder.OFF_PLAN.values()), lang)
         for query in ('Z999', 'F905', '', '107', 'library', 'the D block'):
             self.assertIsNone(room_finder.find(query), query)
 

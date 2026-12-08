@@ -371,7 +371,8 @@ class TelegramToolbox:
             title = f"📍 **{room}**" + (" · " + web["mapBarrel"].format(name=data["barrel"]) if data.get("barrel") else "")
             text = title + "\n" + web["mapBlock"].format(block=block) + ", " + web["mapFloorN"].format(floor=floor)
         else:
-            text = f"📍 **{room}**\n" + web["mapNotOnPlan"].format(block=block, floor=floor)
+            text = f"📍 **{room}**\n" + (web[data["hint"]] + "\n" if data.get("hint") else "") \
+                + web["mapNotOnPlan"].format(block=block, floor=floor)
         self.cards.append(Card(text, InlineKeyboardMarkup(
             [[InlineKeyboardButton("🗺 " + web["mapShowRoom"], url=data["map_link"])]])))
         return assistant.ToolResult(data, summary=f"[shown: {room}: block {block}, floor {floor}, a map button]")

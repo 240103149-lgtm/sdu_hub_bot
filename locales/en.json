@@ -551,6 +551,8 @@
     "mapNoResults": "Nothing found. Try a room number like D107.",
     "mapRough": "block only",
     "mapNotOnPlan": "This room is in block {block}, floor {floor}. Its exact place is not on the map yet.",
+    "mapHintOppositeH": "Opposite rooms H101–H105.",
+    "mapHintUnderH107": "Under room H107.",
     "mapFreeNow": "Free now",
     "mapFreeNext": "Free from {time}",
     "mapFreeUnknown": "Free rooms",

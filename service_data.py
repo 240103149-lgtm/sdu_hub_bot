@@ -103,7 +103,10 @@ def room_location(args):
                         'number, such as D107, or a barrel name A1-D2.'}
     data = {'found': True, **found, 'source': 'SDU Hub campus map'}
     if not found['on_plan']:
-        data['note'] = 'Only the block and floor are known from the number; the plan does not draw this room.'
+        data['note'] = ('The campus map does not draw this room. ' +
+                        (f"It is {found['place']}. " if found.get('place') else '') +
+                        ('Floor 0 is the floor below floor 1. ' if found['floor'] == '0' else '') +
+                        'Say the block, the floor' + (' and where it is.' if found.get('place') else '.'))
     if found.get('barrel'):
         data['note'] = f"Round lecture hall (\"barrel\") {found['barrel']}."
     return data

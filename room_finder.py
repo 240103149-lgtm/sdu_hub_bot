@@ -71,14 +71,30 @@ def map_link(code: str | None = None) -> str:
     return f"{base}/?view=map" + (f"&room={quote(code)}" if code else "")
 
 
+# Timetable rooms the plan does not draw, and where they are (the same table
+# as OFF_PLAN in static/map.js). Floor 0 is below floor 1 and is not drawn.
+OFF_PLAN = {
+    "H01": ("H", "0", "mapHintOppositeH"), "H02": ("H", "0", "mapHintOppositeH"),
+    "H03": ("H", "0", "mapHintOppositeH"), "H111": ("H", "1", "mapHintOppositeH"),
+    "SH5": ("H", "0", "mapHintUnderH107"),
+}
+# The same places in English, for the assistant's facts.
+HINTS_EN = {"mapHintOppositeH": "opposite rooms H101-H105", "mapHintUnderH107": "under room H107"}
+
+
 def _lookup(code: str) -> dict | None:
     entry = rooms().get(code)
     if entry:
         return {**entry, "on_plan": True, "map_link": map_link(code)}
+    if code in OFF_PLAN:
+        block, floor, hint = OFF_PLAN[code]
+        return {"room": code, "block": block, "floor": floor, "on_plan": False, "hint": hint,
+                "place": HINTS_EN[hint], "map_link": map_link(code)}
     match = _ROUGH.match(code)
     if match:
-        floor = match.group(2)[0] if len(match.group(2)) == 3 else "1"
-        if floor in FLOORS:
+        number = match.group(2)
+        floor = number[0] if len(number) == 3 else "0" if number[0] == "0" else "1"
+        if floor in FLOORS or floor == "0":
             return {"room": code, "block": match.group(1), "floor": floor, "on_plan": False,
                     "map_link": map_link(code)}
     return None
