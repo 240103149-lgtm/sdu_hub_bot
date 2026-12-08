@@ -83,7 +83,13 @@ class WebToolbox:
         if name == 'find_free_rooms':
             return assistant.ToolResult(service_data.free_rooms(args))
         if name == 'find_room':
-            return assistant.ToolResult(service_data.room_location(args))
+            data = service_data.room_location(args)
+            # The website has no button under the answer (the bot does), so the
+            # link must be in the text, where app.js renders [text](url) as a link.
+            data['answer_format'] = ('Put the map link in the answer as a Markdown link, for example '
+                                     '[Open on the map](map_link). Do not say that a link or button is below.'
+                                     if data.get('map_link') else 'Do not mention a map link or button.')
+            return assistant.ToolResult(data)
         if name == 'get_account_status':
             return assistant.ToolResult({'mysdu_connected': bool(self.portal), 'moodle_connected': bool(self.moodle)})
         if name == 'get_reminder_settings':
