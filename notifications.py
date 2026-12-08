@@ -71,14 +71,15 @@ def due_lead(remaining: float, chosen: list[int], unit: int) -> tuple[int | None
     return min(due), [lead for lead in due if lead != min(due)]
 
 
-def session_ended(data) -> None:
+def session_ended(data, stamp: int | None = None) -> None:
     """MySDU ended the saved session (not a sign-out): forget the session, but keep
     reminding from the saved timetable (saved_schedule, at most STALE_SCHEDULE old)
     until the student signs in again. No password is kept for this."""
     portal = data.pop("portal", None) or {}
     data.pop("personal_schedule_cache", None)
     if portal.get("student_id"):
-        data["portal_expired"] = {"student_id": str(portal["student_id"]), "since": int(time.time())}
+        data["portal_expired"] = {"student_id": str(portal["student_id"]),
+                                  "since": int(time.time() if stamp is None else stamp)}
 
 
 async def expired_classes(data, stamp: int) -> list:
@@ -304,7 +305,7 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
             if exc.key in ("session_expired", "two_factor_required") and data.get("portal") == portal:
                 after_outage = data.pop("portal_down_notified", None)
                 data.pop("portal_down_since", None)
-                session_ended(data)
+                session_ended(data, stamp)
                 source = None  # the reminders below come from the saved timetable, without a session
                 raw = await expired_classes(data, stamp)
                 text = (labels["portal_two_factor_required"] if exc.key == "two_factor_required"
