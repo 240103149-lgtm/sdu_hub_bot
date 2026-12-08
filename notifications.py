@@ -285,6 +285,7 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
     if portal:
         data.pop("portal_expired", None)  # signed in again
     portal_ok = None  # True: MySDU answered; False: it failed (an outage)
+    source = portal  # the session the class reminders come from (None: the saved timetable)
     if enabled(data, "class_notifications") and not portal and data.get("portal_expired"):
         raw = await expired_classes(data, stamp)
         try:
@@ -304,7 +305,8 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
                 after_outage = data.pop("portal_down_notified", None)
                 data.pop("portal_down_since", None)
                 session_ended(data)
-                raw = await expired_classes(data, stamp)  # reminders go on from the saved timetable
+                source = None  # the reminders below come from the saved timetable, without a session
+                raw = await expired_classes(data, stamp)
                 text = (labels["portal_two_factor_required"] if exc.key == "two_factor_required"
                         else labels["portal_back_relink"] if after_outage else labels["portal_expired"])
                 messages.append(("portal:expired", stamp, text, "portal:expired:" + _session_tag(portal)))
@@ -380,7 +382,7 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
             log.warning("Announcement alerts skipped: no source available")
     for key, event_time in skipped.items():
         sent.setdefault(key, event_time)
-    await _deliver(app, user_id, now, messages, portal)
+    await _deliver(app, user_id, now, messages, source)
 
 
 async def _deliver(app, user_id: int, now: datetime, messages: list[tuple], portal=None) -> None:
