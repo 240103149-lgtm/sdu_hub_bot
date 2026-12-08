@@ -12,6 +12,7 @@ The tools reuse the existing feature code - nothing is rebuilt here:
     get_academic_calendar ... academic_calendar (the portal's System Calendar),
                               else the academic calendar in the knowledge base
     find_free_rooms ......... rooms + rooms_bot (a period or an interval, buttons)
+    find_room ............... room_finder (block and floor, a button to the campus map)
     get_campus_events ....... events_bot (ℹ️ details buttons)
     get_announcements ....... announcements + announcements_bot (topic filters, alerts)
     get_registration_guide .. core.load_guide + the portal button
@@ -55,6 +56,7 @@ import i18n
 import login_guard
 import moodle
 import reminder_demo
+import room_finder
 import rooms
 import service_data
 import rooms_bot
@@ -189,11 +191,18 @@ class TelegramToolbox:
             return self._private_only(lang)
         import notifications_bot
 
-        paused = await notifications_bot.notifications.delivery_paused()
-        card, keyboard = notifications_bot.settings(self.context.user_data, lang, paused=paused)
+        notifications = notifications_bot.notifications
+        data = self.context.user_data
+        paused = await notifications.delivery_paused()
+        card, keyboard = notifications_bot.settings(data, lang, paused=paused)
         self.cards.append(Card(card, keyboard))
-        return assistant.ToolResult({"deadline_reminders": notifications_bot.notifications.enabled(self.context.user_data, "deadline_notifications"),
-                                     "class_reminders": notifications_bot.notifications.enabled(self.context.user_data, "class_notifications"),
+        return assistant.ToolResult({"deadline_reminders": notifications.enabled(data, "deadline_notifications"),
+                                     "class_reminders": notifications.enabled(data, "class_notifications"),
+                                     # The times this student chose (the card's buttons change them).
+                                     "class_reminder_minutes_before": notifications.leads(data, "class"),
+                                     "deadline_reminder_hours_before": notifications.leads(data, "deadline"),
+                                     "class_choices_minutes": list(notifications.CLASS_LEADS),
+                                     "deadline_choices_hours": list(notifications.DEADLINE_LEADS),
                                      # Never promise a reminder that nothing will send.
                                      "delivery_paused": paused},
                                     summary="[shown: reminder settings; use buttons to change"
@@ -349,6 +358,23 @@ class TelegramToolbox:
         data = {"when": when, "free_count": len(free), "free_rooms": names[:MAX_LISTED],
                 "note": "free according to the class schedule only; bookings and locked rooms are not known"}
         return assistant.ToolResult(data, summary=f"[shown: {len(free)} free rooms for {when}: {', '.join(names[:15])}]")
+
+    async def tool_find_room(self, args: dict, lang: str) -> assistant.ToolResult:
+        data = service_data.room_location(args)
+        web = i18n.section(lang, "web")  # the website map's own texts
+        if not data["found"]:
+            self.cards.append(Card(web["mapNoResults"], InlineKeyboardMarkup(
+                [[InlineKeyboardButton("🗺 " + web["mapOpen"], url=room_finder.map_link())]])))
+            return assistant.ToolResult(data, summary="[shown: room not found; a button to the campus map]")
+        room, block, floor = data["room"], data["block"], data["floor"]
+        if data["on_plan"]:
+            title = f"📍 **{room}**" + (" · " + web["mapBarrel"].format(name=data["barrel"]) if data.get("barrel") else "")
+            text = title + "\n" + web["mapBlock"].format(block=block) + ", " + web["mapFloorN"].format(floor=floor)
+        else:
+            text = f"📍 **{room}**\n" + web["mapNotOnPlan"].format(block=block, floor=floor)
+        self.cards.append(Card(text, InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🗺 " + web["mapShowRoom"], url=data["map_link"])]])))
+        return assistant.ToolResult(data, summary=f"[shown: {room}: block {block}, floor {floor}, a map button]")
 
     async def tool_get_campus_events(self, args: dict, lang: str) -> assistant.ToolResult:
         import campus_events

@@ -19,6 +19,7 @@
           "moodle.py",
           "rooms.py",
           "rooms_bot.py",
+          "room_finder.py",
           "events_bot.py",
           "documents.py",
           "documents_bot.py",

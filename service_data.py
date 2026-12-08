@@ -7,6 +7,7 @@ import campus_events
 import canteen
 import core
 import documents
+import room_finder
 import rooms
 
 
@@ -90,6 +91,22 @@ def required_documents(args, lang):
                         'documents': [{'name': item.label(lang), 'required': item.required}
                                       for item in catalog.for_track(track)]} for track in tracks],
             'source': 'approved enrollment document checklist'}
+
+
+def room_location(args):
+    """Where a room is, for the assistant (room_finder; the same plan as the website's map)."""
+    query = str(args.get('room') or '').strip()[:60]
+    found = room_finder.find(query)
+    if not found:
+        return {'found': False, 'query': query,
+                'note': 'No such room on the plan of the main building (floors 1-3). Ask for the exact '
+                        'number, such as D107, or a barrel name A1-D2.'}
+    data = {'found': True, **found, 'source': 'SDU Hub campus map'}
+    if not found['on_plan']:
+        data['note'] = 'Only the block and floor are known from the number; the plan does not draw this room.'
+    if found.get('barrel'):
+        data['note'] = f"Round lecture hall (\"barrel\") {found['barrel']}."
+    return data
 
 
 def free_rooms(args):

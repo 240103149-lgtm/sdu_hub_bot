@@ -61,6 +61,19 @@ class TelegramServiceFactsTests(BotHarness):
         self.assertIn('at the entrance', self.last_text() + self.all_sent())
         self.assertIn('303 FIBONACCI', self.model.chats[-1]['history'][-1][1])
 
+    async def test_reminder_times_the_student_chose_reach_the_model(self):
+        # TC14/TC16: the settings card said "30 min", the chat said "only 15 minutes".
+        self.app.user_data[42].update({'class_notifications': True, 'class_leads': [30, 15],
+                                       'deadline_notifications': True, 'deadline_leads': [3]})
+        self.script(call('get_reminder_settings'), say('Classes: 15 and 30 minutes before; deadlines: 3 hours before.'))
+        await self.text('When do my reminders come?')
+        data = self.model.results[-1][0][1]
+        self.assertEqual((data['class_reminder_minutes_before'], data['deadline_reminder_hours_before']), ([15, 30], [3]))
+        self.assertEqual((data['class_choices_minutes'], data['deadline_choices_hours']), ([5, 10, 15, 30, 60], [1, 3, 6, 12, 24, 48]))
+        description = next(tool.description for tool in assistant.TOOLS if tool.name == 'get_reminder_settings')
+        self.assertIn('never the defaults', description)
+        self.assertNotIn('Moodle deadlines 12 hours before due and', description)
+
     async def test_personal_timetable_fields_reach_model_without_account_secrets(self):
         self.app.user_data[42]['portal'] = {'student_id': '123', 'cookies': {'SID': 'secret-cookie'}}
         self.script(call('get_my_schedule'), say('INF 345 starts at 12:30 in G107.'))
@@ -142,6 +155,14 @@ class WebsiteServiceTests(IsolatedAsyncioTestCase):
             result = await self.ask(model, 'My deadlines?', path='/api/chat')
         self.assertEqual(result.json()['sign_in'], 'moodle')
         fetch.assert_not_awaited()
+
+    async def test_website_explains_where_reminder_times_are_chosen(self):
+        model = ScriptedModel(call('get_reminder_settings'), say('Choose the times in the bot with /notify.'))
+        await self.ask(model, 'When do reminders come?', path='/api/chat')
+        data = model.results[-1][0][1]
+        self.assertEqual((data['command'], data['default_class_minutes_before'], data['default_deadline_hours_before']),
+                         ('/notify', 15, 12))
+        self.assertEqual(data['class_choices_minutes'], [5, 10, 15, 30, 60])
 
     async def test_private_chat_requires_same_origin_and_header(self):
         for headers in ({}, {'X-SDU-Hub': '1', 'Origin': 'https://other.test'}):

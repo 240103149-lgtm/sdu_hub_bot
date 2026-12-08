@@ -17,7 +17,9 @@ import httpx
 
 import i18n
 import main
+import room_finder
 import rooms
+import web_assistant
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 
@@ -189,6 +191,59 @@ class MapPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(' ' not in key for key in data['rooms']))
         self.assertTrue(all(until is None or re.fullmatch(r'\d\d:\d\d', until) for until in data['free'].values()))
         self.assertIn('max-age', response.headers['cache-control'])
+
+
+
+class RoomFinderTests(unittest.TestCase):
+    """"Where is D107?" in the bot and the website chat: room_finder reads the map's own plan."""
+
+    def test_every_room_is_found_where_the_map_draws_it(self):
+        data = plan()
+        for floor, items in data['floors'].items():
+            for item in items:
+                for number in numbers([item]):
+                    found = room_finder.find(number)
+                    self.assertEqual((found['block'], found['floor'], found['on_plan']), (item['b'], floor, True), number)
+        for barrel in data['barrels']:
+            for index, number in enumerate(barrel['rooms']):
+                alias = f"{barrel['id']}{index + 1}"
+                for query in (number, alias):
+                    found = room_finder.find(query)
+                    self.assertEqual((found['room'], found['floor'], found['barrel']), (number, str(index + 1), alias), query)
+
+    def test_as_students_type_it(self):
+        for query, room in (('Д107', 'D107'), ('d 107', 'D107'), ('F-105', 'F105'), ('аудитория Е205', 'E205'),
+                            ('room D 107', 'D107'), ('бочка А2', 'D218'), ('I 110, I 111', 'I110, I111'),
+                            ('I111', 'I110, I111'), ('Н105', 'H105'), ('І103', 'I103')):
+            self.assertEqual(room_finder.find(query)['room'], room, query)
+
+    def test_the_keyboard_letters_are_the_maps_own(self):
+        js = (STATIC / 'map.js').read_text(encoding='utf-8')
+        table = dict(re.findall(r"'(.)': '(.)'", re.search(r"const CYRILLIC = \{([^}]*)\}", js).group(1)))
+        self.assertEqual(table, {chr(code): letter for code, letter in room_finder.CYRILLIC.items()})
+
+    def test_a_room_the_plan_does_not_draw_and_one_that_does_not_exist(self):
+        for query, floor in (('H111', '1'), ('H01', '1'), ('G350', '3')):
+            found = room_finder.find(query)
+            self.assertEqual((found['block'], found['floor'], found['on_plan']), (query[0], floor, False), query)
+        for query in ('Z999', 'F905', '', '107', 'library', 'the D block'):
+            self.assertIsNone(room_finder.find(query), query)
+
+    def test_the_link_opens_the_room_on_the_websites_map(self):
+        with patch.dict(os.environ, {'WEBAPP_URL': 'https://example.test/'}):
+            self.assertEqual(room_finder.find('Д107')['map_link'], 'https://example.test/?view=map&room=D107')
+            self.assertEqual(room_finder.map_link(), 'https://example.test/?view=map')
+        app = (STATIC / 'app.js').read_text(encoding='utf-8')
+        self.assertIn(".get('view')", app)  # app.js opens the map tab ...
+        self.assertIn(".get('room')", app)  # ... and focuses the room
+
+    def test_website_chat_gets_the_same_answer(self):
+        import asyncio
+
+        result = asyncio.run(web_assistant.WebToolbox().run('find_room', {'room': 'A1'}, 'en'))
+        self.assertEqual((result.data['room'], result.data['floor'], result.data['barrel']), ('D117', '1', 'A1'))
+        missing = asyncio.run(web_assistant.WebToolbox().run('find_room', {'room': 'Q1'}, 'en'))
+        self.assertFalse(missing.data['found'])
 
 
 if __name__ == '__main__':

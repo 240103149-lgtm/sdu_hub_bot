@@ -201,6 +201,81 @@ class ConversationTests(unittest.IsolatedAsyncioTestCase):
                 await self.ask(ScriptedModel(), Toolbox(), question)
             self.assertEqual(error.exception.key, key)
 
+    async def test_own_classes_are_never_answered_from_memory(self):
+        # The model "knew" the timetable without asking for it: its text is
+        # dropped, the timetable is loaded and the model answers from it.
+        toolbox = Toolbox(get_my_schedule=assistant.ToolResult(
+            {'classes': [{'day': 'Tu', 'start': '10:30', 'course': 'CSS 206', 'room': 'F105'}]},
+            summary='[shown: personal MySDU timetable or sign-in button]'))
+        model = ScriptedModel(say('Ертең 09:00-де физика, G301 аудиториясында.'),
+                              say('Ертең 10:30-да CSS 206, F105 аудиториясында.'))
+        answer = await self.ask(model, toolbox, 'Ертең қандай сабағым бар?', lang='kk')
+        self.assertEqual(answer.text, 'Ертең 10:30-да CSS 206, F105 аудиториясында.')
+        self.assertEqual(answer.tools, ['get_my_schedule'])
+        self.assertEqual([name for name, _, _ in toolbox.calls], ['get_my_schedule'])
+        (sent,), = model.results
+        self.assertEqual(sent[1]['classes'][0]['room'], 'F105')  # the model saw the real timetable
+        self.assertNotIn('физика', answer.text)
+        self.assertIn('ALWAYS call get_my_schedule', model.chats[0]['system'])
+
+    async def test_own_classes_without_mysdu_ask_to_sign_in_instead_of_guessing(self):
+        model = ScriptedModel(say('Your next class is Calculus at 9:00 in room A101.'), say('never asked'))
+        answer = await self.ask(model, Toolbox(get_my_schedule=assistant.ToolResult({}, auth='portal')),
+                                'When is my next class?')
+        self.assertEqual(answer.auth, 'portal')
+        self.assertEqual(answer.text, '')
+        self.assertEqual(model.turns, [say('never asked')])
+
+    async def test_a_schedule_the_model_loaded_itself_is_not_loaded_twice(self):
+        toolbox = Toolbox(get_my_schedule=assistant.ToolResult({'classes': []}, summary='[shown: timetable]'))
+        model = ScriptedModel(call('get_my_schedule'), say('You have no classes tomorrow.'))
+        answer = await self.ask(model, toolbox, 'What classes do I have tomorrow?')
+        self.assertEqual(answer.text, 'You have no classes tomorrow.')
+        self.assertEqual(len(toolbox.calls), 1)
+
+    async def test_other_questions_keep_the_models_answer(self):
+        for question in ('When do classes begin in spring?', 'Сабақ кестесіне қалай тіркелемін?',
+                         'Как настроить напоминания о парах?', 'Where is the canteen?'):
+            model = ScriptedModel(say('Here is the answer.'))
+            toolbox = Toolbox()
+            answer = await self.ask(model, toolbox, question)
+            self.assertEqual(toolbox.calls, [], question)
+            self.assertIn('Here is the answer.', answer.text)
+
+    async def test_the_model_knows_the_campus_time_for_free_rooms_now(self):
+        # "Free rooms now?" used to make the model guess a time: the prompt had
+        # only the date and told it to turn "now" into HH:MM.
+        model = ScriptedModel(say('ok'))
+        moment = datetime(2026, 12, 8, 14, 5, tzinfo=rooms.CAMPUS_TZ)
+        with patch.object(assistant, '_now', return_value=moment):
+            await self.ask(model, Toolbox(), 'Қазір бос аудитория бар ма?', lang='kk')
+        prompt = model.chats[0]['system']
+        self.assertIn('TIME NOW: 14:05 campus time (UTC+5), Tuesday 08.12.2026.', prompt)
+        self.assertTrue(prompt.endswith('call find_free_rooms without start_time and end_time.'))
+        self.assertIn('WITHOUT start_time and end_time', prompt)
+        self.assertNotIn('turn "now"', prompt)
+        # The rest of the prompt does not change during the day (the provider caches it).
+        with patch.object(assistant, '_now', return_value=moment + timedelta(hours=3)):
+            await self.ask(model := ScriptedModel(say('ok')), Toolbox(), 'Қазір бос аудитория бар ма?', lang='kk')
+        later = model.chats[0]['system']
+        self.assertEqual(later.split('TIME NOW:')[0], prompt.split('TIME NOW:')[0])
+
+    def test_questions_about_the_students_own_classes(self):
+        own = ('Ертең қандай сабағым бар?', 'Ертен кандай сабагым бар?', 'Келесі сабақ қай аудиторияда?',
+               'Бүгін сабақ бар ма?', 'Менің кестемді көрсет', 'Дүйсенбіде қандай сабақтарым бар?',
+               'Какие пары у меня завтра?', 'Когда следующая пара?', 'Покажи моё расписание',
+               'Расписание на четверг', 'What classes do I have tomorrow?', 'When is my next class?',
+               'Show my timetable', "What's today's schedule?", 'Do I have any lectures on Friday?')
+        other = ('When do classes begin in spring?', 'Сабақ кестесі қашан шығады?',
+                 'Сабақ кестесіне қалай тіркелемін?', 'Как зарегистрироваться на пары?',
+                 'When is my final exam?', 'Емтихан кестесі қашан?', 'Turn on my class reminders',
+                 'Как настроить напоминания о парах?', 'Where is the canteen?', 'Кестеменен танысу',
+                 'Когда начинаются занятия в весеннем семестре?', 'Free rooms now?')
+        for question in own:
+            self.assertTrue(assistant.asks_for_own_timetable(question), question)
+        for question in other:
+            self.assertFalse(assistant.asks_for_own_timetable(question), question)
+
 
 # ------------------------------------------------------- the providers ----
 
@@ -485,6 +560,29 @@ class AssistantBotTests(BotHarness):
         await self.text('Which of them are in block F?')
         self.assertIn('[shown:', self.model.chats[-1]['history'][-1][1])  # the follow-up sees the card
         self.assertEqual(self.last_text(), 'F101, F102 and F103 are in block F.')
+
+    async def test_where_a_room_is_with_a_map_button(self):
+        self.script(call('find_room', room='Д107'), say('D107 is in block D, on the first floor.'))
+        await self.text('Where is D107?')
+        self.assertIn('D107 is in block D, on the first floor.', self.all_sent())
+        card = self.message_with('📍')
+        self.assertIn('D107', card)
+        self.assertIn('Block D, Floor 1', card)
+        self.assertEqual(self.buttons_of('📍'), [['https://sdu-hub-bot.vercel.app/?view=map&room=D107']])
+        data = self.model.results[-1][0][1]
+        self.assertEqual((data['block'], data['floor'], data['on_plan']), ('D', '1', True))
+        self.assertIn('[shown: D107: block D, floor 1', self.app.user_data[42]['history'][-1]['text'])
+
+        self.script(call('find_room', room='бочка А2'), say('It is the barrel A2.'))
+        await self.text('Бочка А2 қай қабатта?')
+        self.assertIn('D218', self.message_with('📍'))
+        self.assertEqual(self.model.results[-1][0][1]['barrel'], 'A2')
+
+        self.script(call('find_room', room='Z999'), say('There is no such room.'))
+        await self.text('Where is Z999?')
+        self.assertFalse(self.model.results[-1][0][1]['found'])
+        self.assertIn('Nothing found', self.all_sent())
+        self.assertIn('room', self.app.user_data[42]['history'][-1]['text'])
 
     async def test_events_guide_and_documents_cards(self):
         self.script(call('get_campus_events', from_date='2026-09-01', to_date='2026-10-31'),

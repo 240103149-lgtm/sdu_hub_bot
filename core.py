@@ -15,12 +15,11 @@ import concurrent.futures
 import os
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 from types import SimpleNamespace
 import httpx
-from zoneinfo import ZoneInfo
 
 from docx import Document
 from docx.table import Table
@@ -40,6 +39,8 @@ load_dotenv()
 BASE_DIR = Path(__file__).parent
 KNOWLEDGE_DIR = BASE_DIR / "knowledge"
 STATIC_DIR = BASE_DIR / "static"
+# Campus time: Kazakhstan has been on UTC+5, without daylight saving, since 1 March 2024.
+CAMPUS_TZ = timezone(timedelta(hours=5))
 GUIDE_FILE = KNOWLEDGE_DIR / "registration_guide.md"  # default guide (currently in English)
 
 # --------------------------------------------------------------- config ----
@@ -277,8 +278,10 @@ def system_prompt(text: str, lang: str, services: str = COMMANDS_RULE) -> tuple[
     `services` is the rule about personal data: bot commands on the website,
     tool use in the Telegram assistant.
     """
-    # Today's date (Almaty time) so the model can tell passed events from upcoming ones.
-    today = datetime.now(ZoneInfo("Asia/Almaty")).strftime("%A, %d %B %Y")
+    # Today's date (campus time, UTC+5) so the model can tell passed events from
+    # upcoming ones. A fixed offset, like rooms.CAMPUS_TZ: a server whose time
+    # zone database is old still puts Asia/Almaty at UTC+6.
+    today = datetime.now(CAMPUS_TZ).strftime("%A, %d %B %Y")
     reply_lang = detect_lang(text, lang)  # the language the question is written in
     prompt = SYSTEM_PROMPT.format(
         ui_language=LANGS[reply_lang],

@@ -82,11 +82,20 @@ class WebToolbox:
             return assistant.ToolResult(service_data.required_documents(args, lang))
         if name == 'find_free_rooms':
             return assistant.ToolResult(service_data.free_rooms(args))
+        if name == 'find_room':
+            return assistant.ToolResult(service_data.room_location(args))
         if name == 'get_account_status':
             return assistant.ToolResult({'mysdu_connected': bool(self.portal), 'moodle_connected': bool(self.moodle)})
         if name == 'get_reminder_settings':
+            import notifications
             return assistant.ToolResult({'command': '/notify', 'managed_in': 'Telegram bot',
-                                         'meaning': 'Website account connections are separate from Telegram notification preferences.'})
+                                         'meaning': 'Website account connections are separate from Telegram notification preferences. '
+                                                    'The student turns reminders on and picks their times in the bot; '
+                                                    'the website does not know which times they chose.',
+                                         'default_class_minutes_before': notifications.DEFAULT_LEADS['class'][0],
+                                         'default_deadline_hours_before': notifications.DEFAULT_LEADS['deadline'][0],
+                                         'class_choices_minutes': list(notifications.CLASS_LEADS),
+                                         'deadline_choices_hours': list(notifications.DEADLINE_LEADS)})
         if name == 'sign_in':
             account = 'moodle' if args.get('account') == 'moodle' else 'portal'
             linked = self.moodle if account == 'moodle' else self.portal

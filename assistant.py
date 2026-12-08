@@ -25,12 +25,14 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol, Sequence
 
 import httpx
 from google.genai import errors
 
 import core
+import rooms
 
 MAX_STEPS = 3  # model turns for one question: tool calls, then the answer
 MAX_CALLS = 4  # tool calls the model may make in one turn
@@ -69,8 +71,11 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "get_reminder_settings",
-        "Show reminder settings and their on/off buttons: Moodle deadlines 12 hours before due and "
-        "personal MySDU classes 15 minutes before start. The student changes settings using the buttons.",
+        "Show the student's reminder settings and their buttons: Moodle deadline reminders and personal "
+        "MySDU class reminders, each on or off, and how long before they come. The student can pick "
+        "several times with the buttons (classes: 5, 10, 15, 30 or 60 minutes before; deadlines: 1, 3, "
+        "6, 12, 24 or 48 hours before; 15 minutes and 12 hours unless changed). The result has the "
+        "times THIS student chose: always state those, never the defaults.",
         _args(),
     ),
     Tool(
@@ -106,6 +111,13 @@ TOOLS: tuple[Tool, ...] = (
         "to answer from the academic calendar in the knowledge base. Never ask for a sign-in for "
         "these dates.",
         _args(),
+    ),
+    Tool(
+        "find_room",
+        "Where a room of the SDU main building is: its block and floor, with a link that opens it on "
+        "the campus map. Also the round lecture halls (\"бочки\", \"barrels\") A1-D2. Use it for "
+        "every question where a room is (D107, Д107, F 105, бочка A1); never guess a floor.",
+        _args(room={"type": "string", "description": "The room number or barrel name as written, e.g. D107 or A1."}),
     ),
     Tool(
         "find_free_rooms",
@@ -204,8 +216,10 @@ SERVICES_RULE = """- TOOLS: you can act, not only answer. The student's own data
   services are tools - use them instead of telling the student to type a
   command: get_my_grades (their grades, GPA, transcript), get_my_deadlines
   (their Moodle deadlines), get_academic_calendar (university dates),
-  find_free_rooms (free classrooms; turn "now",
-  "tomorrow", "after 2 pm" into a date and HH:MM), get_campus_events,
+  find_free_rooms (free classrooms; for "now", "right now", "қазір", "сейчас"
+  call it WITHOUT start_time and end_time - the tool knows the time; turn
+  "tomorrow", "after 2 pm" into a date and HH:MM), find_room (where a room or a
+  "barrel" lecture hall is: block, floor and a campus map link), get_campus_events,
   get_announcements (official university news from the website and Telegram channels,
   and alerts about new posts), get_my_schedule (their own MySDU timetable), get_reminder_settings,
   get_account_status, get_canteen_menu, get_registration_guide, get_required_documents (enrollment documents and the
@@ -239,7 +253,7 @@ SERVICES_RULE = """- TOOLS: you can act, not only answer. The student's own data
   sentences (for example the GPA, the nearest deadline, how many rooms are
   free), or write one short sentence that introduces the card. If a tool says
   the data could not be loaded, say so briefly. Never invent grades,
-  deadlines, rooms or events.
+  deadlines, classes, rooms or events.
 - NEWS IS THE EXCEPTION to the rule above. For any question about news,
   announcements or what is new at the university (жаңалық, не жаңалық, қандай
   жаңалық бар, хабарландыру, новости, что нового, объявления, news), ALWAYS
@@ -252,6 +266,12 @@ SERVICES_RULE = """- TOOLS: you can act, not only answer. The student's own data
   short line saying that the card below has the links, topic filters and alerts.
   Do not add a source line: the card links every post. Use only the returned
   announcements, never older news from the knowledge base.
+- THE STUDENT'S OWN CLASSES: for any question about their own timetable - today,
+  tomorrow, a weekday, the next class, when it starts or which room it is in
+  (менің кестем, ертеңгі сабақ, келесі сабақ, моё расписание, следующая пара,
+  my schedule, my next class) - ALWAYS call get_my_schedule first, even if
+  earlier messages mention classes. Never answer it from memory, from the
+  conversation or from the knowledge base: only the tool has their timetable.
 - NEVER ask for a password, a verification code or any other credentials in
   the chat: the bot signs the student in through its own secure sign-in.
 - Earlier answers in the conversation may end with notes such as "[shown: ...]".
@@ -266,6 +286,7 @@ SERVICES_RULE = """- TOOLS: you can act, not only answer. The student's own data
   📅 Moodle deadlines
   📆 academic calendar dates (registration, add/drop, withdrawal, exams, FX)
   🚪 free classrooms for a chosen time
+  🗺 where a room is (block, floor, campus map)
   🎉 campus events
   📰 university announcements (website and Telegram) by topic, with alerts
   📚 the course registration (schedule) guide
@@ -504,6 +525,18 @@ async def _ask(chat) -> Reply:
     return reply
 
 
+def _now() -> datetime:
+    return datetime.now(rooms.CAMPUS_TZ)
+
+
+def clock_note(now: datetime) -> str:
+    """The campus time, for "now", "in an hour", "is it over yet". At the very
+    end of the prompt: the long part before it stays the same all day, and the
+    provider can reuse it from its cache."""
+    return (f"\nTIME NOW: {now:%H:%M} campus time (UTC+5), {now:%A} {now:%d.%m.%Y}. "
+            "For free rooms now, call find_free_rooms without start_time and end_time.")
+
+
 async def run(question: str, history: Sequence[Any] | None, lang: str, toolbox: Toolbox) -> Answer:
     """Answer one message: from the knowledge base, or through the tools.
 
@@ -519,10 +552,14 @@ async def run(question: str, history: Sequence[Any] | None, lang: str, toolbox: 
     prompt, reply_lang = core.system_prompt(text, lang, services=SERVICES_RULE)
     # After the long knowledge base, so the model reads it last.
     prompt += toolbox.notes() if hasattr(toolbox, "notes") else ""
+    prompt += clock_note(_now())
     chat = new_chat(prompt, _history(history), text)
     answer = Answer(text="", lang=reply_lang)
+    timetable_question, timetable_forced = asks_for_own_timetable(text), False
 
-    for _ in range(MAX_STEPS):
+    steps = MAX_STEPS
+    while steps > 0:
+        steps -= 1
         reply = await _ask(chat)
         written = [] if reply.calls else written_calls(reply.text)
         if written:
@@ -536,6 +573,17 @@ async def run(question: str, history: Sequence[Any] | None, lang: str, toolbox: 
                     continue
                 answer.text = strip_notes(strip_written_calls(reply.text))
             return answer
+        if not reply.calls and timetable_question and not timetable_forced and not answer.tools:
+            # A question about the student's own classes answered without any
+            # tool: the model had no timetable, so its text may be made up. It is
+            # dropped; the tool runs and the model answers again from its result.
+            timetable_forced = True
+            results = await _run_calls([Call(id="", name="get_my_schedule", args={})], toolbox, reply_lang, answer)
+            if results is None:
+                return answer
+            chat.add_facts(results)
+            steps = max(steps, 1)
+            continue
         if not reply.calls:
             # A plain answer goes through the US1 rules (fallback sentence plus
             # contacts); after tools, the cards carry the data and the text may be short.
@@ -563,6 +611,40 @@ async def _run_calls(calls: list[Call], toolbox: Toolbox, lang: str, answer: Ans
             return None
         results.append((call, {**result.data, "note": SHOWN_NOTE} if result.shown else result.data))
     return results
+
+
+# A question about the student's own classes (Kazakh also typed without its
+# letters: сабак, ертен, келеси). Only clear cases: a false match shows the
+# timetable card, or the sign-in button, instead of the model's answer.
+_OWN_TIMETABLE = re.compile(
+    r"\bmy\s+(?:\w+\s+){0,2}(?:schedule|timetable|class(?:es)?|lessons?|lectures?)\b"
+    r"|\bnext\s+(?:class|lesson|lecture)\b"
+    r"|\b(?:do|have)\s+i\s+(?:\w+\s+){0,2}(?:class(?:es)?|lessons?|lectures?)\b"
+    r"|\b(?:class(?:es)?|lessons?|lectures?)\s+(?:do|have)\s+i\b"
+    r"|\b(?:schedule|timetable|class(?:es)?|lessons?)\s+(?:for\s+)?(?:today|tomorrow)\b"
+    r"|\b(?:today|tomorrow)(?:['’]s)?\s+(?:schedule|timetable|class(?:es)?|lessons?)\b"
+    r"|кестем(?!ен)|саба[ғг]ым|саба[қк]тарым|мен[іи][ңн]\s+(?:саба[қк]|кесте)"
+    r"|(?:б[үу]г[іи]нг[іи]|ерте[ңн]г[іи]|келес[іи])\s+саба[қк]"
+    r"|(?:б[үу]г[іи]н|ерте[ңн])\s+(?:\S+\s+){0,2}саба[қк]"
+    r"|мо[её]\s+расписани|мои\s+(?:пары|занятия|уроки|лекции)|моих\s+(?:пар|занятий)"
+    r"|следующ\w*\s+(?:пар|заняти|урок|лекци)"
+    r"|у\s+меня\s+(?:\S+\s+){0,2}(?:пар|заняти|урок|лекци)|(?:пар[аы]?|заняти[яей])\s+у\s+меня"
+    r"|(?:пар[аы]?|заняти[яей]|расписани[ея])\s+(?:на\s+)?(?:сегодня|завтра)"
+    r"|(?:сегодня|завтра)\w*\s+(?:\S+\s+)?(?:пар|заняти|расписани)"
+    r"|расписани\w*\s+на\s+(?:понедельник|вторник|сред|четверг|пятниц|суббот|недел)",
+    re.IGNORECASE)
+# Registration, exams and reminders have their own tools and answers.
+_NOT_OWN_TIMETABLE = re.compile(
+    r"т[іи]рке|регистрац|regist|enrol|add.?drop|withdraw|уиздроу"
+    r"|емтихан|экзамен|exam|сесси|ескерт|напомин|уведомл|remind|notif",
+    re.IGNORECASE)
+
+
+def asks_for_own_timetable(text: str) -> bool:
+    """A question that only the student's own timetable can answer: if the
+    model answers it without get_my_schedule, run() calls the tool for it."""
+    lowered = (text or "").lower()
+    return bool(_OWN_TIMETABLE.search(lowered)) and not _NOT_OWN_TIMETABLE.search(lowered)
 
 
 # A tool call written as text, in the forms models fall back to:
