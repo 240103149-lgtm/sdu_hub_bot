@@ -231,6 +231,7 @@ async def fetch_schedule(cookies: dict, transport=None) -> list[dict]:
                 raise grade.PortalError("unavailable")
             if grade._find_code_form(soup) is not None:
                 raise grade.PortalError("two_factor_required")
+            grade.keep_cookies(cookies, client)  # a renewed session cookie is kept
             return response
 
         home = await get(grade.PORTAL_BASE + "/")

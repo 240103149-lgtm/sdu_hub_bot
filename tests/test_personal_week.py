@@ -69,6 +69,16 @@ class PortalScheduleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all('SID=session-test' in request.headers['cookie'] for request in seen))
         self.assertIsNone(portal_schedule.schedule_link('<a href="https://other.example/">Course Schedule</a>', grade.PORTAL_BASE))
 
+    async def test_a_renewed_session_cookie_is_kept(self):
+        """MySDU renews its session cookie; the saved session must take the new one,
+        or the bot later looks signed out ("MySDU session ended")."""
+        def respond(request):
+            headers = {'set-cookie': 'SID=renewed; Path=/'} if request.url.path == '/' else {}
+            return httpx.Response(200, text=DASHBOARD if request.url.path == '/' else TABLE, headers=headers)
+        cookies = {'SID': 'session-test'}
+        await portal_schedule.fetch_schedule(cookies, httpx.MockTransport(respond))
+        self.assertEqual(cookies, {'SID': 'renewed'})
+
     async def test_expired_session_never_uses_campus_export(self):
         with self.assertRaises(grade.PortalError) as error:
             await portal_schedule.fetch_schedule({'SID': 'expired'}, httpx.MockTransport(lambda request: httpx.Response(200, text=LOGIN)))

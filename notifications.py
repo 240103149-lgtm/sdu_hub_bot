@@ -127,10 +127,14 @@ async def personal_classes(data):
     cache = data.get("personal_schedule_cache", {})
     if cache.get("session") == signature and 0 <= time.time() - cache.get("fetched", 0) < 900:
         return cache["items"]
+    portal.setdefault("cookies", {})
     async with _limit:
-        items = await portal_schedule.fetch_schedule(portal.get("cookies") or {})
+        # fetch_schedule writes a renewed session cookie back into portal["cookies"],
+        # so the saved session stays the live one.
+        items = await portal_schedule.fetch_schedule(portal["cookies"])
     if data.get("portal") != portal:
         return []
+    signature = hashlib.sha256(repr((portal.get("student_id"), sorted(portal["cookies"].items()))).encode()).hexdigest()
     data["personal_schedule_cache"] = {"session": signature, "fetched": time.time(), "items": items}
     await saved_schedule.save(portal.get("student_id"), items)  # the website reads it too
     return items

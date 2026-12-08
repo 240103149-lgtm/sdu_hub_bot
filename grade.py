@@ -316,7 +316,8 @@ async def fetch_grades(
         cookies=cookies, follow_redirects=True, timeout=TIMEOUT, headers=HEADERS, transport=transport
     ) as client:
         response = await _portal_request(client, "GET", GRADES_URL)
-    _checked_transcript(response)
+        _checked_transcript(response)
+        keep_cookies(cookies, client)
     return parse_grades(_soup(response.text))
 
 
@@ -418,6 +419,15 @@ async def portal_up(transport: httpx.AsyncBaseTransport | None = None) -> bool:
     return up
 
 
+def keep_cookies(cookies: dict, client: httpx.AsyncClient) -> None:
+    """MySDU may renew its session cookie on any page. Copy the newest values into
+    the caller's dict (the saved session) so the bot keeps a session that is still
+    alive instead of the first one, which the portal later treats as signed out."""
+    for cookie in client.cookies.jar:
+        if cookie.value and cookies.get(cookie.name) != cookie.value:
+            cookies[cookie.name] = cookie.value
+
+
 async def confirm_expired(transport: httpx.AsyncBaseTransport | None = None) -> PortalError:
     """A saved session looked signed out: expired only if the portal itself works."""
     return PortalError("session_expired" if await portal_up(transport) else "unavailable")
@@ -431,6 +441,8 @@ async def fetch_transcript(
         cookies=cookies, follow_redirects=True, timeout=TIMEOUT, headers=HEADERS, transport=transport
     ) as client:
         response = await _portal_request(client, "GET", GRADES_URL)
+        if response.status_code < 400:
+            keep_cookies(cookies, client)
     try:
         return _checked_transcript(response)
     except PortalError as exc:
