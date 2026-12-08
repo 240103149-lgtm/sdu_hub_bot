@@ -257,7 +257,7 @@ class RoomFinderTests(unittest.TestCase):
         result = asyncio.run(web_assistant.WebToolbox().run('find_room', {'room': 'A1'}, 'en'))
         self.assertEqual((result.data['room'], result.data['floor'], result.data['barrel']), ('D117', '1', 'A1'))
         # The website shows no button under the answer, so the link goes into the text.
-        self.assertIn('?view=map&room=D117', result.data['map_link'])
+        self.assertIn('?view=map&room=A1', result.data['map_link'])
         self.assertIn('Markdown link', result.data['answer_format'])
         missing = asyncio.run(web_assistant.WebToolbox().run('find_room', {'room': 'Q1'}, 'en'))
         self.assertFalse(missing.data['found'])

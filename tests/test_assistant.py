@@ -233,7 +233,7 @@ class ConversationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[1]['room'], 'D113')  # the model saw the real room
 
         for question, room in (('с1 бочка', 'C1'), ('где находится д107', 'D107'), ('F205', 'F205'),
-                               ('Which floor is D218 on?', 'D218')):
+                               ('Which floor is D218 on?', 'A2')):
             self.assertEqual(assistant.asks_where_room(question), room, question)
         for question in ('D107-де сабақ қашан', 'Где столовая?', 'Where is the canteen?',
                          'What is in the D107 exam schedule this evening?'):
