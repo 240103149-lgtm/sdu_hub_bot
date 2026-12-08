@@ -19,7 +19,7 @@ import portal_schedule
 import vault
 from test_durable_reminders import FakeRedis
 
-STUDENT = '240103092'
+STUDENT = '123456789'
 PASSWORD = 'correct horse battery staple'
 LESSON = {'course': 'INF 406', 'title': 'Data Ethics', 'day': 'Tu', 'start': '08:30', 'end': '09:20',
           'room': 'I 201', 'section': '02-N', 'source': 'mysdu'}

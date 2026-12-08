@@ -241,14 +241,14 @@ class OnVercelTests(BotHarness):
         self.assertNotIn('reminder_test', self.app.user_data[42])
 
     async def test_only_the_made_up_data_is_readable_in_redis(self):
-        secrets = {'portal': {'student_id': '240103092', 'cookies': {'PHPSESSID': 'portal-cookie'}},
-                   'moodle': {'mode': 'token', 'token': 'moodle-token', 'username': '240103092'},
+        secrets = {'portal': {'student_id': '123456789', 'cookies': {'PHPSESSID': 'portal-cookie'}},
+                   'moodle': {'mode': 'token', 'token': 'moodle-token', 'username': '123456789'},
                    'history': [{'role': 'user', 'text': 'private question'}],
                    'personal_schedule_cache': {'session': 'x', 'fetched': 1, 'items': [LESSON]}}
         self.app.user_data[42].update(secrets, class_notifications=True, class_leads=[5, 30])
         await self.text('/test')
         raw, copy = self.redis.values[COPY], self.copy()
-        for private in ('240103092', 'portal-cookie', 'moodle-token', 'private question', LESSON['course']):
+        for private in ('123456789', 'portal-cookie', 'moodle-token', 'private question', LESSON['course']):
             self.assertNotIn(private, raw)
         self.assertEqual(set(copy), {'about', 'telegram_id', 'updated', 'test_started', 'timetable', 'deadlines', 'settings'})
         self.assertEqual(copy['telegram_id'], 42)

@@ -147,7 +147,7 @@ class PersonalWeekApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def connect_moodle(self, client=None):
         with patch.object(moodle, 'login', new=AsyncMock(return_value={'mode': 'token', 'token': 'private-session', 'username': 'student'})):
-            return await (client or self.client).post('/api/me/moodle/login', json={'username': '240103092', 'password': 'test-password'}, headers=self.headers)
+            return await (client or self.client).post('/api/me/moodle/login', json={'username': '123456789', 'password': 'test-password'}, headers=self.headers)
 
     def set_session(self, account, data):
         token = web_accounts._cipher().encrypt(json.dumps({'account': account, 'session': data}).encode()).decode()
@@ -248,7 +248,7 @@ class PersonalWeekApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cross_site_login_and_tampered_cookie_rejected(self):
         with patch.object(moodle, 'login', new=AsyncMock()) as login:
-            response = await self.client.post('/api/me/moodle/login', json={'username': '240103092', 'password': 'test-password'}, headers={'X-SDU-Hub': '1', 'Origin': 'https://other.test'})
+            response = await self.client.post('/api/me/moodle/login', json={'username': '123456789', 'password': 'test-password'}, headers={'X-SDU-Hub': '1', 'Origin': 'https://other.test'})
         self.assertEqual(response.status_code, 403); login.assert_not_awaited()
         self.client.cookies.set(web_accounts.PREFIX + 'moodle', 'not-a-valid-token', domain='hub.test', path='/api/me')
         self.assertEqual((await self.client.get('/api/me/week')).json()['moodle']['status'], 'disconnected')
@@ -264,7 +264,7 @@ class PersonalWeekApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_validation_response_never_echoes_password(self):
         secret = 'test-password' * 90
-        response = await self.client.post('/api/me/moodle/login', json={'username': '240103092', 'password': secret}, headers=self.headers)
+        response = await self.client.post('/api/me/moodle/login', json={'username': '123456789', 'password': secret}, headers=self.headers)
         self.assertEqual(response.status_code, 422)
         self.assertNotIn(secret, response.text)
         self.assertEqual(response.json()['detail'], 'invalid_input')

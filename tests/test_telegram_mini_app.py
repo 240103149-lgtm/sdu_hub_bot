@@ -21,8 +21,8 @@ import telegram_bot
 import web_accounts
 
 TOKEN = '123456:offline-test-token'
-PORTAL = {'student_id': '240103092', 'cookies': {'PHPSESSID': 'bot-portal-session'}}
-MOODLE = {'mode': 'token', 'token': 'bot-moodle-token', 'username': '240103092'}
+PORTAL = {'student_id': '123456789', 'cookies': {'PHPSESSID': 'bot-portal-session'}}
+MOODLE = {'mode': 'token', 'token': 'bot-moodle-token', 'username': '123456789'}
 
 
 def init_data(user_id=42, signed_at=None, token=TOKEN, **extra):
@@ -75,8 +75,8 @@ class MiniAppSignInTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {'mysdu': True, 'moodle': True})
         self.store.load_user.assert_awaited_once_with(42)
-        self.assertEqual(self.session(response, 'mysdu'), {'cookies': PORTAL['cookies'], 'student_id': '240103092'})
-        self.assertEqual(self.session(response, 'student'), {'student_id': '240103092'})
+        self.assertEqual(self.session(response, 'mysdu'), {'cookies': PORTAL['cookies'], 'student_id': '123456789'})
+        self.assertEqual(self.session(response, 'student'), {'student_id': '123456789'})
         self.assertEqual(self.session(response, 'moodle'), MOODLE)
         self.assertNotIn('bot-portal-session', response.text)
 

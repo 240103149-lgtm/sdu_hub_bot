@@ -340,7 +340,7 @@ class ReminderRoutingTests(BotHarness):
         await self.text('/notify')
         await self.tap('notify:deadline')
         await self.tap('notify:link_moodle')
-        await self.text('240103092')
+        await self.text('123456789')
         deadline = moodle.Deadline('INF 345', 'Homework', int(NOW.timestamp()) + 1800)
         with patch.object(moodle, 'login', new=AsyncMock(return_value={'mode': 'token', 'token': 'test'})), patch.object(
                 moodle, 'fetch_deadlines', new=AsyncMock(return_value=[deadline])), patch.object(

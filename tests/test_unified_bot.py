@@ -237,10 +237,10 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('grade_sid', self.app.user_data[42])
         self.assertEqual(self.app.user_data[42]['login_flow'], 'deadline')
         await self.update(callback='deadline:register')
-        await self.update('240103092')
+        await self.update('123456789')
         with patch.object(moodle, 'login', new=AsyncMock(return_value={'mode': 'token', 'token': 'test'})) as login, patch.object(moodle, 'fetch_deadlines', new=AsyncMock(return_value=[])):
             await self.update('secret-password')
-        login.assert_awaited_once_with('240103092', 'secret-password')
+        login.assert_awaited_once_with('123456789', 'secret-password')
         self.assertNotIn('login_flow', self.app.user_data[42])
         self.ai.assert_not_awaited()
 
@@ -318,10 +318,10 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         # A previous portal keyboard must no longer change the active flow.
         await self.update(callback='grade:register')
         await self.update(callback='deadline:register')
-        await self.update('240103092')
+        await self.update('123456789')
         with patch.object(moodle, 'login', new=AsyncMock(return_value={'mode': 'token', 'token': 'test'})) as login, patch.object(moodle, 'fetch_deadlines', new=AsyncMock(return_value=[])):
             await self.update('secret-password')
-            login.assert_awaited_once_with('240103092', 'secret-password')
+            login.assert_awaited_once_with('123456789', 'secret-password')
         self.ai.assert_not_awaited()
         self.delete.assert_awaited()
         self.assertNotIn('grade_sid', self.app.user_data[42])
@@ -503,12 +503,12 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         await self.update('/deadline')
         await self.update(callback='deadline:register')
         await self.update('vsddcs')  # not a student number: the password is not asked for
-        self.assertIn('240103092', self.send.call_args.kwargs['text'])
+        self.assertIn('123456789', self.send.call_args.kwargs['text'])
         self.assertNotIn('deadline_user', self.app.user_data[42])
         await self.update('24010309')  # 8 digits
         self.assertNotIn('deadline_user', self.app.user_data[42])
-        await self.update('240103092')
-        self.assertEqual(self.app.user_data[42]['deadline_user'], '240103092')
+        await self.update('123456789')
+        self.assertEqual(self.app.user_data[42]['deadline_user'], '123456789')
         await self.update('/cancel')
         await self.update('/grade')
         await self.update(callback='grade:register')
@@ -521,7 +521,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_portal_command_replaces_moodle_login(self):
         await self.update('/deadline')
         await self.update(callback='deadline:register')
-        await self.update('240103092')
+        await self.update('123456789')
         await self.update('/grade')
         await self.update(callback='grade:register')
         await self.update('240103149')

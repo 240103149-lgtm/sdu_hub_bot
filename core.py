@@ -595,7 +595,7 @@ def _plain(text: str) -> str:
     return " ".join(re.sub(r"[\W_]+", " ", text).casefold().split())
 
 
-STUDENT_ID = re.compile(r"\d{9}")  # SDU student number, e.g. 240103092: also the Moodle username
+STUDENT_ID = re.compile(r"\d{9}")  # SDU student number, e.g. 123456789: also the Moodle username
 
 
 def valid_student_id(value: str) -> bool:
