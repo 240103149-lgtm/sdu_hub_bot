@@ -6,6 +6,7 @@ os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 
 import time
 import unittest
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -15,9 +16,11 @@ import grade
 import main
 import notifications
 import portal_schedule
+import rooms
 import saved_schedule
 import web_accounts
 from test_durable_reminders import FakeRedis
+from test_reminder_times_outage import fake_app, texts
 
 STUDENT = '240103092'
 LESSON = {'course': 'INF 406', 'title': 'Data Ethics', 'day': 'Tu', 'start': '08:30', 'end': '09:20',
@@ -66,6 +69,26 @@ class SavedScheduleStoreTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(portal_schedule, 'fetch_schedule', new=AsyncMock(return_value=[LESSON])):
             await notifications.personal_classes(data)
         self.assertEqual((await saved_schedule.load(STUDENT))['items'], [LESSON])
+
+    async def test_outage_reminders_come_only_from_a_recent_saved_timetable(self):
+        # The website saved the timetable; the bot has no copy of its own. A copy
+        # older than a week may be last semester's: no reminders from it.
+        grade._probe.clear()
+        lesson = {**LESSON, 'day': 'Mo', 'start': '12:30', 'end': '13:20'}
+        now = datetime(2026, 11, 23, 12, 15, tzinfo=rooms.CAMPUS_TZ)  # a Monday, 15 minutes before
+        down = AsyncMock(side_effect=grade.PortalError('unavailable'))
+        for age, expected in ((3600, 1), (6 * 86400, 1), (notifications.STALE_SCHEDULE + 3600, 0), (150 * 86400, 0)):
+            self.redis.values.clear()
+            with patch.object(time, 'time', return_value=now.timestamp() - age):
+                await saved_schedule.save(STUDENT, [lesson])
+            data = {'lang': 'en', 'portal': {'student_id': STUDENT, 'cookies': {'sid': 'bot'}},
+                    'class_notifications': True}
+            app = fake_app(data)
+            with patch.object(portal_schedule, 'fetch_schedule', new=down), \
+                    patch.object(time, 'time', return_value=now.timestamp()):
+                await notifications.check_user(app, 42, now)
+            self.assertEqual(sum('Data Ethics' in text for text in texts(app)), expected, age)
+            self.assertIn('portal', data)  # an outage never signs the student out
 
 
 class SavedScheduleWebsiteTests(unittest.IsolatedAsyncioTestCase):

@@ -1,0 +1,18 @@
+{
+  "about": "The days classes take place: the teaching periods of the official SDU academic calendar (knowledge/sdu_academic_calendar_2026_2027.md) without public holidays. Personal class reminders and the classes in My calendar follow these dates. Exams, holidays and days off get no class reminder. Add the next academic year here as soon as the university publishes its calendar: after the last day below no class reminder is sent, and python selftest.py warns about it.",
+  "source": "https://sdu.edu.kz/en/academic-calendar/ (checked 18.10.2026)",
+  "terms": [
+    {"name": "Fall 2026", "first_day": "2026-09-01", "last_day": "2026-12-12"},
+    {"name": "Spring 2027", "first_day": "2027-01-18", "last_day": "2027-04-30"},
+    {"name": "Summer 2027", "first_day": "2027-06-21", "last_day": "2027-07-23"}
+  ],
+  "days_off": [
+    {"date": "2026-10-26", "name": "Republic Day (day off moved from Sunday 25.10)"},
+    {"date": "2027-03-08", "name": "International Women's Day"},
+    {"date": "2027-03-21", "name": "Nauryz"},
+    {"date": "2027-03-22", "name": "Nauryz"},
+    {"date": "2027-03-23", "name": "Nauryz"},
+    {"date": "2027-03-24", "name": "Nauryz (extra day off)"},
+    {"date": "2027-07-06", "name": "Capital Day"}
+  ]
+}

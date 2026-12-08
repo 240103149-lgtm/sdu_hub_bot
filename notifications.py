@@ -145,12 +145,31 @@ def stale_classes(data, portal) -> list:
     return []
 
 
+async def saved_classes(portal) -> list:
+    """The timetable saved in Redis (by the bot or the website), for reminders
+    during an outage: only one read in the last STALE_SCHEDULE. An older one may
+    be from another semester, and a reminder for a class that is not there any
+    more is worse than none."""
+    saved = await saved_schedule.load(portal.get("student_id"))
+    if saved and 0 <= time.time() - saved["saved_at"] < STALE_SCHEDULE:
+        return saved["items"]
+    return []
+
+
 def _lead_key(base: str, lead: int, kind: str) -> str:
     return base if lead in DEFAULT_LEADS[kind] else f"{base}:{lead}"
 
 
+_calendar_warned: set = set()  # days on which the "calendar ran out" warning was logged
+
+
 def upcoming_personal(items, now, chosen=(15,)):
+    # Classes only on teaching days of the academic calendar (data/teaching_terms.json).
     if not student_schedule.active(now.date()):
+        last = student_schedule.last_teaching_day()
+        if (last is None or now.date() > last) and now.date() not in _calendar_warned:
+            _calendar_warned.add(now.date())
+            log.warning("No class reminders: data/teaching_terms.json ends on %s; add the next term", last)
         return []
     result = []
     for item in items:
@@ -252,7 +271,7 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
             elif exc.key not in ("session_expired", "two_factor_required"):
                 portal_ok = False
                 # Reminders keep coming from the last timetable: this session's, else the saved one.
-                raw = stale_classes(data, portal) or ((await saved_schedule.load(portal.get("student_id"))) or {}).get("items", [])
+                raw = stale_classes(data, portal) or await saved_classes(portal)
                 log.warning("MySDU unavailable; class reminders use the saved timetable")
         except (rooms.ScheduleError, OSError, ValueError):
             log.warning("Class reminders skipped: timetable unavailable")

@@ -463,8 +463,8 @@ async def my_week(request: Request, response: Response, week: date | None = None
 
 
 def teaching_day(day: date) -> bool:
-    """Classes take place on this date: within the semester's teaching weeks
-    (data/schedule_meta.json, the same dates the class reminders use)."""
+    """Classes take place on this date: a teaching day of the academic calendar
+    (data/teaching_terms.json, the same dates the class reminders use)."""
     import student_schedule
     try:
         return student_schedule.active(day)

@@ -1,4 +1,8 @@
-"""Course-section selection; the campus export is never a personal timetable."""
+"""Course-section selection; the campus export is never a personal timetable.
+
+Also the teaching days of the academic calendar (data/teaching_terms.json):
+class reminders and My calendar show classes only on those days.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -6,6 +10,7 @@ import json
 import re
 from datetime import date, datetime
 from functools import lru_cache
+from pathlib import Path
 
 import rooms
 
@@ -49,14 +54,46 @@ def groups(query: str = "") -> list[dict]:
 
 
 def term() -> dict:
+    """The dates of the campus timetable export (data/schedule.json), for /api/schedule."""
     meta = json.loads(rooms.SCHEDULE_META.read_text(encoding="utf-8"))
     return {"updated": meta.get("updated"), "valid_from": meta.get("valid_from"), "valid_until": meta.get("valid_until")}
 
 
+# The days classes take place, from the official academic calendar. The export's
+# dates above cover one semester only, so they must not decide when the student's
+# own MySDU timetable applies.
+TERMS_FILE = Path(__file__).parent / "data" / "teaching_terms.json"
+
+
+@lru_cache(maxsize=1)
+def _teaching(stamp: int) -> tuple[tuple[tuple[date, date, str], ...], frozenset[date]]:
+    data = json.loads(TERMS_FILE.read_text(encoding="utf-8"))
+    terms = []
+    for item in data["terms"]:
+        first, last = date.fromisoformat(item["first_day"]), date.fromisoformat(item["last_day"])
+        if last < first:
+            raise ValueError(f"{item.get('name')}: the last day is before the first day")
+        terms.append((first, last, str(item.get("name") or "")))
+    days_off = frozenset(date.fromisoformat(item["date"]) for item in data.get("days_off") or [])
+    return tuple(sorted(terms)), days_off
+
+
+def teaching_terms() -> tuple[tuple[tuple[date, date, str], ...], frozenset[date]]:
+    """((first day, last day, name), ...) of every teaching period, and the days off."""
+    return _teaching(TERMS_FILE.stat().st_mtime_ns)
+
+
 def active(day: date) -> bool:
-    info = term()
-    return bool(info["valid_from"] and info["valid_until"] and
-                date.fromisoformat(info["valid_from"]) <= day <= date.fromisoformat(info["valid_until"]))
+    """Classes take place on this date: inside a teaching period of the academic
+    calendar (data/teaching_terms.json) and not a public holiday."""
+    terms, days_off = teaching_terms()
+    return day not in days_off and any(first <= day <= last for first, last, _ in terms)
+
+
+def last_teaching_day() -> date | None:
+    """The last day the calendar file knows; after it no class reminder is sent."""
+    terms, _ = teaching_terms()
+    return max((last for _, last, _ in terms), default=None)
 
 
 def upcoming(selected: list[str], now: datetime) -> list[dict]:

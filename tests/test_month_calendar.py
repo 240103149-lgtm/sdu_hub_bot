@@ -104,8 +104,18 @@ class MonthApiTests(IsolatedAsyncioTestCase):
         lesson = {'course': 'INF 345', 'title': 'Systems', 'day': 'Mo', 'start': '12:30', 'end': '13:20', 'room': 'G107'}
         with patch.object(web_accounts.portal_schedule, 'fetch_schedule', new=AsyncMock(return_value=[lesson])):
             data = (await self.client.get('/api/me/month?month=2026-12-01')).json()
-        # Teaching ends on 12 December (data/schedule_meta.json): only Monday the 7th.
+        # Teaching ends on 12 December (data/teaching_terms.json): only Monday the 7th.
         self.assertEqual([item['date'] for item in data['mysdu']['items']], ['2026-12-07'])
+
+    async def test_spring_classes_follow_the_academic_calendar(self):
+        self.session('mysdu')
+        lesson = {'course': 'INF 345', 'title': 'Systems', 'day': 'Mo', 'start': '12:30', 'end': '13:20', 'room': 'G107'}
+        with patch.object(web_accounts.portal_schedule, 'fetch_schedule', new=AsyncMock(return_value=[lesson])):
+            january = (await self.client.get('/api/me/month?month=2027-01-01')).json()
+            march = (await self.client.get('/api/me/month?month=2027-03-01')).json()
+        # Spring classes begin on Monday 18 January; 8 March and 22 March (Nauryz) are days off.
+        self.assertEqual([item['date'] for item in january['mysdu']['items']], ['2027-01-18', '2027-01-25'])
+        self.assertEqual([item['date'] for item in march['mysdu']['items']], ['2027-03-01', '2027-03-15', '2027-03-29'])
 
     async def test_mysdu_outage_preserves_moodle_and_is_not_an_empty_schedule(self):
         self.session('mysdu'); self.session('moodle')

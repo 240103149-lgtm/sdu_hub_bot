@@ -6,7 +6,8 @@ os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 
 import json
 import asyncio
-from datetime import datetime, timedelta
+import re
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -88,6 +89,41 @@ class ReminderTests(unittest.IsolatedAsyncioTestCase):
                 await notifications.check_user(app, 42, NOW)
                 app.bot.send_message.assert_not_awaited()
                 fetch.assert_not_awaited()
+
+    async def test_class_reminders_follow_the_academic_calendar(self):
+        # The fall campus export ends on 12.12.2026, but the student's own MySDU
+        # timetable keeps working in spring: the teaching days come from the
+        # academic calendar (data/teaching_terms.json). Exams and holidays get nothing.
+        spring = datetime(2027, 1, 18, 12, 15, tzinfo=rooms.CAMPUS_TZ)   # Monday, first day of spring
+        nauryz = datetime(2027, 3, 22, 12, 15, tzinfo=rooms.CAMPUS_TZ)   # Monday, day off
+        exams = datetime(2026, 12, 14, 12, 15, tzinfo=rooms.CAMPUS_TZ)   # Monday, final exams
+        unknown = datetime(2027, 9, 6, 12, 15, tzinfo=rooms.CAMPUS_TZ)   # Monday, next year not added yet
+        notifications._calendar_warned.clear()
+        with patch.object(portal_schedule, 'fetch_schedule', new=AsyncMock(return_value=[LESSON])):
+            for now, expected in ((spring, 1), (nauryz, 0), (exams, 0)):
+                app = fake_app({'portal': PORTAL, 'class_notifications': True})
+                await notifications.check_user(app, 42, now)
+                self.assertEqual(app.bot.send_message.await_count, expected, now)
+            app = fake_app({'portal': PORTAL, 'class_notifications': True})
+            with self.assertLogs('notifications', 'WARNING') as logs:
+                await notifications.check_user(app, 42, unknown)
+            app.bot.send_message.assert_not_awaited()
+            self.assertIn('teaching_terms.json', '\n'.join(logs.output))
+
+    def test_teaching_days_match_the_academic_calendar(self):
+        terms, days_off = student_schedule.teaching_terms()
+        calendar = (Path(__file__).parents[1] / 'knowledge' / 'sdu_academic_calendar_2026_2027.md').read_text(encoding='utf-8')
+        begins = re.findall(r'\| Classes begin \| (\d\d)\.(\d\d)\.(\d{4}) \|', calendar)
+        ends = re.findall(r'\| Last day of classes \| (\d\d)\.(\d\d)\.(\d{4}) \|', calendar)
+        as_date = lambda d, m, y: date(int(y), int(m), int(d))
+        self.assertEqual([(first, last) for first, last, _ in terms[:2]],
+                         [(as_date(*b), as_date(*e)) for b, e in zip(begins, ends)])
+        self.assertEqual(student_schedule.last_teaching_day(), date(2027, 7, 23))
+        self.assertIn(date(2026, 10, 26), days_off)
+        for day, expected in ((date(2026, 9, 1), True), (date(2026, 12, 12), True), (date(2026, 12, 13), False),
+                              (date(2027, 1, 17), False), (date(2027, 1, 18), True), (date(2027, 3, 24), False),
+                              (date(2027, 4, 30), True), (date(2027, 5, 4), False)):
+            self.assertEqual(student_schedule.active(day), expected, day)
 
     async def test_delivery_error_retries_without_marking_sent(self):
         app = fake_app({'portal': PORTAL, 'class_notifications': True})

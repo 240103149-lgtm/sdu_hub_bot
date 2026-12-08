@@ -2,10 +2,11 @@
 
 The website and the bot both read the timetable from my.sdu.edu.kz. Every
 successful read is saved here, keyed by the student number, so that when
-MySDU is down or the portal session has expired the calendar and the class
-reminders still have the last known timetable.
+MySDU is down or the portal session has expired the calendar still shows the
+last known timetable (with its date). Class reminders use it only while it is
+recent (notifications.STALE_SCHEDULE, a week).
 
-    key    sduhub:schedule:<HMAC-SHA256(secret, student number)>
+    key    sduhub:bot:schedule:<HMAC-SHA256(secret, student number)>
     value  Fernet-encrypted {"student_id", "items", "saved_at"}
     TTL    SAVE_TTL (a semester and a half)
 
