@@ -55,6 +55,7 @@ import grade_bot
 import i18n
 import login_guard
 import moodle
+import notifications
 import reminder_demo
 import room_finder
 import rooms
@@ -217,7 +218,7 @@ class TelegramToolbox:
             semesters = await grade_bot._load_semesters(self.context, self.user_id, force=True)
         except PortalError as exc:
             if exc.key in ("session_expired", "two_factor_required"):  # sign in again, then answer
-                self.context.user_data.pop("portal", None)
+                notifications.session_ended(self.context.user_data)
                 grade_bot._CACHE.pop(self.user_id, None)
                 return assistant.ToolResult({}, auth="portal")
             text, retry = grade_bot._records_error(exc, lang)
@@ -267,7 +268,7 @@ class TelegramToolbox:
             except PortalError as exc:
                 print(f"[assistant] the portal's System Calendar is unavailable: {exc.key}")
                 if exc.key == "session_expired":
-                    self.context.user_data.pop("portal", None)
+                    notifications.session_ended(self.context.user_data)
                     grade_bot._CACHE.pop(self.user_id, None)
             else:
                 now = datetime.now(deadline_bot._tz()).replace(tzinfo=None)

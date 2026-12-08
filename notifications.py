@@ -71,6 +71,31 @@ def due_lead(remaining: float, chosen: list[int], unit: int) -> tuple[int | None
     return min(due), [lead for lead in due if lead != min(due)]
 
 
+def session_ended(data) -> None:
+    """MySDU ended the saved session (not a sign-out): forget the session, but keep
+    reminding from the saved timetable (saved_schedule, at most STALE_SCHEDULE old)
+    until the student signs in again. No password is kept for this."""
+    portal = data.pop("portal", None) or {}
+    data.pop("personal_schedule_cache", None)
+    if portal.get("student_id"):
+        data["portal_expired"] = {"student_id": str(portal["student_id"]), "since": int(time.time())}
+
+
+async def expired_classes(data, stamp: int) -> list:
+    """Classes after the session ended: the saved timetable while it is recent."""
+    expired = data.get("portal_expired")
+    if not expired:
+        return []
+    if stamp - int(expired.get("since") or 0) > STALE_SCHEDULE:
+        data.pop("portal_expired", None)
+        return []
+    try:
+        return await saved_classes(expired)
+    except (bot_store.StoreError, OSError, ValueError, KeyError):
+        log.warning("Class reminders skipped: the saved timetable is unavailable")
+        return []
+
+
 def watch_portal(data) -> None:
     """MySDU failed during a student's request: tell them when it works again."""
     data["portal_watch"] = int(time.time())
@@ -257,7 +282,18 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
     messages = _test_messages(data, labels, lang, stamp)
     skipped = {}  # larger lead times already passed: remembered as sent, not sent
     portal = data.get("portal")
+    if portal:
+        data.pop("portal_expired", None)  # signed in again
     portal_ok = None  # True: MySDU answered; False: it failed (an outage)
+    if enabled(data, "class_notifications") and not portal and data.get("portal_expired"):
+        raw = await expired_classes(data, stamp)
+        try:
+            for item in upcoming_personal(raw, now, leads(data, "class")):
+                messages.append((item["key"], item["at"], _class_text(
+                    labels, item["title"], item["start"], item["room"]), item["key"]))
+                skipped.update({key: item["at"] for key in item["skip"]})
+        except (rooms.ScheduleError, OSError, ValueError, KeyError):
+            log.warning("Class reminders skipped: timetable unavailable")
     if enabled(data, "class_notifications") and portal:
         raw = []
         try:
@@ -267,8 +303,8 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
             if exc.key in ("session_expired", "two_factor_required") and data.get("portal") == portal:
                 after_outage = data.pop("portal_down_notified", None)
                 data.pop("portal_down_since", None)
-                data.pop("portal")
-                data.pop("personal_schedule_cache", None)
+                session_ended(data)
+                raw = await expired_classes(data, stamp)  # reminders go on from the saved timetable
                 text = (labels["portal_two_factor_required"] if exc.key == "two_factor_required"
                         else labels["portal_back_relink"] if after_outage else labels["portal_expired"])
                 messages.append(("portal:expired", stamp, text, "portal:expired:" + _session_tag(portal)))

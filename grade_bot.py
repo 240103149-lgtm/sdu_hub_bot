@@ -43,6 +43,7 @@ import core
 import grade
 import i18n
 import login_guard
+import notifications
 from grade import PortalError
 from telegram_bot import keep_typing, retry_keyboard, user_lang
 
@@ -106,6 +107,7 @@ async def _forget(message) -> None:
 def _link(context: ContextTypes.DEFAULT_TYPE, student_id: str, cookies: dict[str, str]) -> None:
     context.user_data["portal"] = {"student_id": student_id, "cookies": cookies}
     context.user_data.pop("personal_schedule_cache", None)
+    context.user_data.pop("portal_expired", None)
     context.user_data.get("reminders_sent", {}).pop("portal:expired", None)
     login_guard.note_signed_in(context.user_data)
 
@@ -310,6 +312,7 @@ async def cmd_unlink(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     lang = user_lang(update, context)
     _CACHE.pop(update.effective_user.id, None)
     portal = context.user_data.pop("portal", None)
+    context.user_data.pop("portal_expired", None)  # signing out stops the reminders too
     if portal is None:
         await update.effective_message.reply_text(t("not_linked", lang))
         return
@@ -508,7 +511,7 @@ async def _show_grades(update: Update, context: ContextTypes.DEFAULT_TYPE, lang:
         page = await _page(semesters, len(semesters) - 1, lang) if semesters else None
     except PortalError as exc:
         if exc.key in ("session_expired", "two_factor_required"):
-            context.user_data.pop("portal", None)
+            notifications.session_ended(context.user_data)
             _CACHE.pop(update.effective_user.id, None)
         text, retry = _records_error(exc, lang, context.user_data)
         await update.effective_message.reply_text(text, reply_markup=retry)
@@ -552,7 +555,7 @@ async def on_grade_nav(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             page = await _page(semesters, index, lang)
     except PortalError as exc:
         if exc.key in ("session_expired", "two_factor_required"):
-            context.user_data.pop("portal", None)
+            notifications.session_ended(context.user_data)
             _CACHE.pop(update.effective_user.id, None)
         text, retry = _records_error(exc, lang, context.user_data)
         await query.edit_message_text(text, reply_markup=retry)

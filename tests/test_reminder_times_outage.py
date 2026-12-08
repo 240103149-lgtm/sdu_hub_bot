@@ -153,6 +153,32 @@ class OutageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('works again, but after the outage you need to sign in again', texts(app)[-1])
         self.assertNotIn('portal_down_since', data)
 
+    async def test_after_the_session_ends_reminders_go_on_from_the_saved_timetable(self):
+        """No password is kept, so MySDU ending the session cannot be undone by the
+        bot; the class reminders still come from the saved timetable for 7 days."""
+        later = dict(LESSON, start='14:30', end='15:20', title='Databases')
+        data = {'lang': 'en', 'portal': copy.deepcopy(PORTAL), 'class_notifications': True}
+        app = fake_app(data)
+        with patch.object(portal_schedule, 'fetch_schedule', new=AsyncMock(side_effect=grade.PortalError('session_expired'))), \
+             patch.object(notifications, 'saved_classes', new=AsyncMock(return_value=[LESSON, later])) as saved:
+            await notifications.check_user(app, 42, NOW)
+            self.assertNotIn('portal', data)
+            self.assertEqual(data['portal_expired']['student_id'], PORTAL['student_id'])
+            self.assertTrue(any('last saved timetable' in text for text in texts(app)))
+            self.assertTrue(any('Software Architecture' in text for text in texts(app)))
+            await notifications.check_user(app, 42, NOW + timedelta(hours=2))  # no session any more
+            self.assertIn('Databases', texts(app)[-1])
+            self.assertEqual(saved.await_args.args[0]['student_id'], PORTAL['student_id'])
+            count = app.bot.send_message.await_count
+            await notifications.check_user(app, 42, NOW + timedelta(days=8, hours=2))
+            self.assertEqual(app.bot.send_message.await_count, count)  # too old: it stops
+            self.assertNotIn('portal_expired', data)
+        signed_in = {'lang': 'en', 'portal': copy.deepcopy(PORTAL), 'class_notifications': True,
+                     'portal_expired': {'student_id': PORTAL['student_id'], 'since': int(NOW.timestamp())}}
+        with patch.object(portal_schedule, 'fetch_schedule', new=AsyncMock(return_value=[])):
+            await notifications.check_user(fake_app(signed_in), 42, NOW)
+        self.assertNotIn('portal_expired', signed_in)
+
     async def test_watch_tells_when_mysdu_works_again(self):
         stamp = int(NOW.timestamp())
         data = {'lang': 'en', 'portal_watch': stamp - 60}

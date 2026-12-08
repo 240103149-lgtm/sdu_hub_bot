@@ -170,8 +170,7 @@ async def personal_schedule_card(data, lang, query="", page=0):
         items = await notifications.personal_classes(data)
     except grade.PortalError as exc:
         if exc.key in ("session_expired", "two_factor_required"):
-            data.pop("portal", None)
-            data.pop("personal_schedule_cache", None)
+            notifications.session_ended(data)
             text, keyboard = await personal_schedule_card(data, lang, query, page)
             if exc.key == "two_factor_required":
                 text = t["portal_two_factor_required"] + "\n\n" + text

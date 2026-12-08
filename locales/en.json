@@ -651,7 +651,7 @@
     "connect_portal": "🔐 Connect MySDU",
     "connect_moodle": "🔐 Connect Moodle",
     "connect_for_schedule": "📚 Connect MySDU to load your personal timetable automatically.",
-    "portal_expired": "🔐 Your MySDU session expired. Reconnect through /notify to resume class reminders.",
+    "portal_expired": "🔐 Your MySDU session expired. Class reminders continue from your last saved timetable for up to 7 days. Sign in again through /notify to refresh it.",
     "portal_two_factor_required": "MySDU requires a verification code. Sign in again with /account to complete verification.",
     "times_button": "⏱ Change reminder times",
     "times_title": "⏱ Reminder times",
