@@ -73,7 +73,7 @@ RETRY_PAUSE = 1.5           # seconds; grows with each attempt
 RETRYABLE = {429, 500, 502, 503, 504}
 # Tried after GEMINI_MODEL and GEMINI_FALLBACK_MODEL, so that a fallback that
 # no longer exists (or none at all) does not leave the bot without a model.
-GEMINI_LAST_RESORT = "gemini-flash-lite-latest"
+GEMINI_LAST_RESORT = "gemini-3.5-flash-lite"  # the -latest aliases are gone (404) since 12.2026
 
 if not API_KEY or not MODEL:
     raise RuntimeError(
