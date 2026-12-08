@@ -255,7 +255,7 @@ class DocCheckTests(unittest.TestCase):
         self.assertEqual((verdict.outcome, verdict.detected), ('wrong', 'not_a_document'))
         with patch.object(doc_check, 'MODEL', 'gemini-3.1-flash-lite'):
             self.assertEqual(doc_check._models(), ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite',
-                                                   'gemini-3.7-flash', 'gemini-3.6-flash'])  # never twice
+                                                   'gemini-3.5-flash', 'gemini-3.7-flash'])  # never twice
 
     def test_an_overloaded_model_hands_over_at_once(self):
         """The live check failed after 30 s: the overloaded model was asked twice
@@ -276,8 +276,8 @@ class DocCheckTests(unittest.TestCase):
              patch.object(doc_check, '_gemini', return_value=client), \
              patch.object(doc_check, 'enabled', return_value=True), patch('builtins.print'):
             verdict = doc_check.check(b'synthetic scan', 'application/pdf', unt, self.catalog)
-        self.assertEqual(asked, ['primary-model', 'backup-model', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite',
-                                 'gemini-3.7-flash'])  # a later model answers in round 1
+        self.assertEqual(asked, ['primary-model', 'backup-model', 'gemini-3.5-flash-lite', 'gemini-3.5-flash',
+                                 'gemini-3.1-flash-lite'])  # a later model answers in round 1
         self.assertEqual((verdict.outcome, verdict.detected), ('wrong', 'identity_card'))
 
     def test_probe_shows_each_model_without_the_key(self):

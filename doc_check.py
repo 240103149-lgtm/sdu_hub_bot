@@ -81,7 +81,7 @@ MODEL = os.getenv("DOCUMENT_CHECK_MODEL", "").strip()
 # Tried after the configured models, fastest first. Checked on 08.12.2026 with
 # /api/health?documents=1: the -latest aliases are gone (404) and the bigger
 # Flash models are often overloaded (503/504), so the lite models lead.
-LAST_RESORT = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.7-flash", "gemini-3.6-flash")
+LAST_RESORT = ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-3.7-flash")
 BUDGET = float(os.getenv("DOCUMENT_CHECK_SECONDS", "30"))  # all attempts together
 ATTEMPT_SECONDS = 10  # one request: an overloaded model is left for the next one
 ROUNDS = 2            # times through the list of models
@@ -199,7 +199,7 @@ def _models() -> list[str]:
 PROBE_EVERY = 120     # seconds a probe result is reused (the health page may be opened often)
 PROBE_SECONDS = 25    # all probe requests together
 # Also probed (not used by the check) to see which other models this key can use.
-PROBE_CANDIDATES = ("gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest")
+PROBE_CANDIDATES = ("gemini-3.8-flash", "gemini-3.6-flash")
 _probe: tuple[float, dict] | None = None
 
 
