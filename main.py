@@ -331,9 +331,12 @@ def guide(lang: str = "kk"):
 
 
 @app.get("/api/health")
-def health():
-    """Quick check that the server is up and can see its documents."""
-    return {
+def health(documents: bool = False):
+    """Quick check that the server is up and can see its documents.
+
+    ?documents=1 also asks Gemini whether the document check can run (doc_check.probe).
+    """
+    result = {
         "status": "ok",
         "provider": core.AI_PROVIDER,
         "model": core.MODEL,
@@ -342,6 +345,11 @@ def health():
         # "redis": settings and reminders survive Vercel cold starts (bot_store).
         "bot_state": "redis" if bot_store.current() else "memory",
     }
+    if documents:
+        import doc_check
+
+        result["document_check"] = doc_check.probe()
+    return result
 
 
 # ------------------------------------------------------ Telegram webhook ----

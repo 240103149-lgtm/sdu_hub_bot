@@ -254,7 +254,8 @@ class DocCheckTests(unittest.TestCase):
         self.assertEqual(asked, ['primary-model', 'gemini-2.5-flash-lite', 'gemini-flash-latest'])
         self.assertEqual((verdict.outcome, verdict.detected), ('wrong', 'not_a_document'))
         with patch.object(doc_check, 'MODEL', 'gemini-flash-lite-latest'):
-            self.assertEqual(doc_check._models(), ['gemini-flash-lite-latest', 'gemini-flash-latest'])  # never twice
+            self.assertEqual(doc_check._models(), ['gemini-flash-lite-latest', 'gemini-flash-latest',
+                                                   'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'])  # never twice
 
     def test_an_overloaded_model_hands_over_at_once(self):
         """The live check failed after 30 s: the overloaded model was asked twice
@@ -276,8 +277,25 @@ class DocCheckTests(unittest.TestCase):
              patch.object(doc_check, 'enabled', return_value=True), patch('builtins.print'):
             verdict = doc_check.check(b'synthetic scan', 'application/pdf', unt, self.catalog)
         self.assertEqual(asked, ['primary-model', 'backup-model', 'gemini-flash-latest', 'gemini-flash-lite-latest',
-                                 'primary-model', 'backup-model'])  # round 2: the primary is still overloaded
+                                 'gemini-3.5-flash-lite'])  # the named stable model answers in round 1
         self.assertEqual((verdict.outcome, verdict.detected), ('wrong', 'identity_card'))
+
+    def test_probe_shows_each_model_without_the_key(self):
+        def generate_content(model, contents, config):
+            if model == 'gemini-flash-latest':
+                raise errors.ClientError(429, {'error': {'code': 429, 'message': 'quota', 'status': 'RESOURCE_EXHAUSTED'}})
+            return SimpleNamespace(text='ok')
+
+        client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+        with patch.object(doc_check, '_probe', None), patch.object(doc_check, 'MODEL', ''), \
+             patch.object(core, 'AI_PROVIDER', 'deepseek'), \
+             patch.dict(os.environ, {'GEMINI_API_KEY': 'secret-key-value', 'GEMINI_MODEL': ''}), \
+             patch.object(doc_check, '_gemini', return_value=client):
+            status = doc_check.probe()
+        self.assertTrue(status['enabled'] and status['gemini_key_set'] and status['working'])
+        self.assertEqual(status['models']['gemini-flash-latest']['error'], 'ClientError 429')
+        self.assertTrue(status['models']['gemini-flash-lite-latest']['ok'])
+        self.assertNotIn('secret-key-value', json.dumps(status))
 
     def test_unavailable_model_and_switched_off_check(self):
         unt = self.catalog.get('unt_certificate')

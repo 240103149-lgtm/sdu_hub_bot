@@ -81,8 +81,9 @@ MODEL = os.getenv("DOCUMENT_CHECK_MODEL", "").strip()
 # Tried after the configured models, so that a fallback model that no longer
 # exists, a model over its per-minute quota or an overloaded model family does
 # not switch the check off. gemini-flash-latest runs on other capacity than the
-# lite models.
-LAST_RESORT = ("gemini-flash-latest", "gemini-flash-lite-latest")
+# lite models. The named stable models come last, for when an alias is
+# refused or slow.
+LAST_RESORT = ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 BUDGET = float(os.getenv("DOCUMENT_CHECK_SECONDS", "30"))  # all attempts together
 ATTEMPT_SECONDS = 10  # one request: an overloaded model is left for the next one
 ROUNDS = 2            # times through the list of models
@@ -195,6 +196,55 @@ def _models() -> list[str]:
     else:
         models = [os.getenv("GEMINI_MODEL", "").strip()]
     return list(dict.fromkeys(m.strip() for m in [*models, *LAST_RESORT] if m and m.strip()))
+
+
+PROBE_EVERY = 120     # seconds a probe result is reused (the health page may be opened often)
+PROBE_SECONDS = 25    # all probe requests together
+_probe: tuple[float, dict] | None = None
+
+
+def probe() -> dict:
+    """Can the check reach Gemini right now? One tiny text request per model.
+
+    For /api/health?documents=1: shows per model whether it answered, how long
+    it took and the error type and code (429 quota, 400/403 key, 404 model gone,
+    504/timeout overloaded). Never the key, never any file.
+    """
+    global _probe
+    now = time.monotonic()
+    if _probe and now - _probe[0] < PROBE_EVERY:
+        return _probe[1]
+    status = {
+        "enabled": enabled(),
+        "gemini_key_set": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        "models": {},
+    }
+    if status["enabled"]:
+        from google.genai import types
+
+        deadline = now + PROBE_SECONDS
+        for model in _models():
+            remaining = deadline - time.monotonic()
+            if remaining < 2:
+                status["models"][model] = {"ok": False, "error": "skipped: no time left"}
+                continue
+            started = time.monotonic()
+            try:
+                _gemini().models.generate_content(
+                    model=model, contents="Reply with the single word: ok",
+                    config=types.GenerateContentConfig(
+                        temperature=0,
+                        http_options=types.HttpOptions(timeout=int(min(ATTEMPT_SECONDS, remaining) * 1000)),
+                    ),
+                )
+                status["models"][model] = {"ok": True, "seconds": round(time.monotonic() - started, 1)}
+            except Exception as exc:  # noqa: BLE001 - only the error type and code are shown
+                code = exc.code if isinstance(exc, errors.APIError) else ""
+                status["models"][model] = {"ok": False, "error": f"{type(exc).__name__} {code}".strip(),
+                                           "seconds": round(time.monotonic() - started, 1)}
+    status["working"] = any(m.get("ok") for m in status["models"].values())
+    _probe = (now, status)
+    return status
 
 
 def enabled() -> bool:
