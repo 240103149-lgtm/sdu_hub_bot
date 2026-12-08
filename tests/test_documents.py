@@ -1,9 +1,12 @@
-"""US8 Document Submission: offline tests (no Telegram, portal or AI calls).
+"""US8 document check: offline tests (no Telegram, portal or AI calls).
 
-QA scenarios from the user-story sheet (US8QATest):
-  1. All required documents uploaded in the correct format -> "Submission successful"
-  2. A required document is missing -> "Please upload the missing document", blocked
-plus the test scripts: invalid format, verification (pass) and "under review" (deferred).
+The bot only shows whether each file meets the conditions of the official
+list; students take the originals to the Admissions Office themselves, so
+nothing is submitted or forwarded to staff:
+  - every required document meets the conditions -> "🎉 ... Take the originals ..."
+  - another document, a missing condition (the transcript, the physician's
+    report), an unclear file or a wrong format -> what to fix
+  - only the result is stored, never the file
 """
 import os
 os.environ.setdefault('GEMINI_API_KEY', 'offline-test-key')
@@ -12,6 +15,7 @@ os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 
 import contextlib
 import json
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -74,6 +78,25 @@ class CatalogTests(unittest.TestCase):
             with self.assertRaises(documents.CatalogError):
                 documents.load_catalog()
 
+    def test_conditions_and_notes_come_from_the_official_page(self):
+        catalog = documents.load_catalog()
+        conditions = {doc.id: [c.id for c in doc.conditions] for doc in catalog.documents if doc.conditions}
+        self.assertEqual(conditions, {'school_certificate': ['transcript'], 'fluorography': ['report'],
+                                      'english_certificate': ['level']})
+        for doc in catalog.documents:
+            for cond in doc.conditions:
+                for lang in ('kk', 'ru', 'en'):
+                    self.assertTrue(cond.fails.get(lang), (doc.id, cond.id, lang))
+        self.assertIn('6', catalog.get('photo_3x4').note('en'))
+        self.assertEqual(catalog.get('unt_certificate').note('en'), '')
+        base = {'tracks': [{'id': 'grant', 'name': {'en': 'Grant'}}],
+                'documents': [{'id': 'x', 'tracks': ['grant'], 'formats': ['pdf'], 'name': {'en': 'X'}}]}
+        good = {'id': 'part', 'check': 'Is the part there?', 'fail': {'en': 'the part is missing'}}
+        documents.parse_catalog({**base, 'documents': [{**base['documents'][0], 'conditions': [good]}]})
+        for broken in ([good, good], [{**good, 'check': ' '}], [{**good, 'fail': {'kk': 'жоқ'}}], [{**good, 'id': 'Bad!'}]):
+            with self.assertRaises(ValueError):
+                documents.parse_catalog({**base, 'documents': [{**base['documents'][0], 'conditions': broken}]})
+
 
 class ValidationTests(unittest.TestCase):
     def test_file_format_needs_matching_extension_and_mime(self):
@@ -101,40 +124,64 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(documents.describe_format('essay.docx', None), 'DOCX')
 
 
+def model_reply(document_type, readable=True, confidence='high', **answers):
+    """A reply of the model: every condition question answered true unless given."""
+    catalog = documents.load_catalog()
+    conditions = {key: True for key, _ in doc_check.questions(catalog)}
+    conditions.update(answers)
+    return {'document_type': document_type, 'readable': readable, 'confidence': confidence, 'conditions': conditions}
+
+
 class DocCheckTests(unittest.TestCase):
-    """The AI check of WHAT a file is (doc_check.py), without a real model."""
+    """The AI check (doc_check.py), without a real model."""
 
     def setUp(self):
         self.catalog = documents.load_catalog()
 
-    def verdict(self, requested, document_type, readable=True, confidence='high'):
-        result = {'document_type': document_type, 'readable': readable, 'confidence': confidence}
-        return doc_check.decide(self.catalog.get(requested), result)
+    def verdict(self, requested, document_type, readable=True, confidence='high', **answers):
+        return doc_check.decide(self.catalog.get(requested), model_reply(document_type, readable, confidence, **answers))
 
     def test_decisions(self):
         cases = [
-            ('unt_certificate', 'unt_certificate', True, 'high', 'ok'),
-            ('unt_certificate', 'unt_certificate', False, 'low', 'unclear'),   # unreadable: ask for a clearer one
-            ('unt_certificate', 'timetable', True, 'high', 'wrong'),
-            ('unt_certificate', 'passport', True, 'high', 'wrong'),
-            ('unt_certificate', 'student_id_card', True, 'medium', 'wrong'),
-            ('unt_certificate', 'school_certificate', True, 'low', 'unclear'),  # unsure: no hard refusal
-            ('unt_certificate', 'other_document', False, 'high', 'unclear'),
-            ('photo_3x4', 'not_a_document', False, 'high', 'wrong'),            # a holiday photo
-            ('photo_3x4', 'portrait_photo', True, 'high', 'ok'),
-            ('student_fee_receipt', 'payment_receipt', True, 'high', 'ok'),     # both receipts look alike
-            ('tuition_receipt', 'payment_receipt', True, 'medium', 'ok'),
+            ('unt_certificate', 'unt_certificate', True, 'high', {}, 'ok'),
+            ('unt_certificate', 'unt_certificate', False, 'low', {}, 'unclear'),   # unreadable: ask for a clearer one
+            ('unt_certificate', 'timetable', True, 'high', {}, 'wrong'),
+            ('unt_certificate', 'passport', True, 'high', {}, 'wrong'),
+            ('unt_certificate', 'student_id_card', True, 'medium', {}, 'wrong'),
+            ('unt_certificate', 'school_certificate', True, 'low', {}, 'unclear'),  # unsure: no hard "wrong"
+            ('unt_certificate', 'other_document', False, 'high', {}, 'unclear'),
+            ('photo_3x4', 'not_a_document', False, 'high', {}, 'wrong'),            # a holiday photo
+            ('photo_3x4', 'portrait_photo', True, 'high', {}, 'ok'),
+            ('student_fee_receipt', 'payment_receipt', True, 'high', {}, 'ok'),     # both receipts look alike
+            ('tuition_receipt', 'payment_receipt', True, 'medium', {}, 'ok'),
+            ('school_certificate', 'school_certificate', True, 'high', {'school_certificate__transcript': False}, 'unmet'),
+            ('fluorography', 'fluorography', True, 'high', {'fluorography__report': False}, 'unmet'),
+            ('english_certificate', 'english_certificate', True, 'high', {'english_certificate__level': False}, 'unmet'),
+            # Another document's question does not matter.
+            ('unt_certificate', 'unt_certificate', True, 'high', {'school_certificate__transcript': False}, 'ok'),
+            # An unreadable certificate is "unclear", not "the transcript is missing".
+            ('school_certificate', 'school_certificate', False, 'high', {'school_certificate__transcript': False}, 'unclear'),
         ]
-        for requested, detected, readable, confidence, outcome in cases:
-            with self.subTest(requested=requested, detected=detected):
-                self.assertEqual(self.verdict(requested, detected, readable, confidence).outcome, outcome)
+        for requested, detected, readable, confidence, answers, outcome in cases:
+            with self.subTest(requested=requested, detected=detected, answers=answers):
+                self.assertEqual(self.verdict(requested, detected, readable, confidence, **answers).outcome, outcome)
+        unmet = self.verdict('school_certificate', 'school_certificate', school_certificate__transcript=False)
+        self.assertEqual(unmet.unmet, ('transcript',))
+        no_answer = doc_check.decide(self.catalog.get('fluorography'),
+                                     {'document_type': 'fluorography', 'readable': True, 'confidence': 'high'})
+        self.assertEqual((no_answer.outcome, no_answer.unmet), ('unmet', ('report',)))  # not answered: not met
 
-    def test_the_model_can_only_name_a_type_and_is_not_told_the_expected_one(self):
+    def test_the_model_answers_only_labels_and_yes_no_and_is_not_told_the_expected_one(self):
         schema = doc_check.schema(self.catalog)
-        self.assertEqual(set(schema['properties']), {'document_type', 'readable', 'confidence'})
+        self.assertEqual(set(schema['properties']), {'document_type', 'readable', 'confidence', 'conditions'})
         self.assertEqual(schema['properties']['readable'], {'type': 'boolean'})
         for name in ('document_type', 'confidence'):  # enums only: no field can carry text from the file
             self.assertIn('enum', schema['properties'][name])
+        conditions = schema['properties']['conditions']
+        self.assertEqual(set(conditions['properties']), {'school_certificate__transcript', 'fluorography__report',
+                                                         'english_certificate__level'})
+        self.assertTrue(all(value == {'type': 'boolean'} for value in conditions['properties'].values()))
+        self.assertEqual(conditions['required'], list(conditions['properties']))
         self.assertIn('PRIVACY RULE', doc_check.SYSTEM)
         self.assertIn('IIN', doc_check.SYSTEM)
 
@@ -142,25 +189,47 @@ class DocCheckTests(unittest.TestCase):
 
         def generate_content(model, contents, config):
             requests.append((contents, config))
-            return SimpleNamespace(text='{"document_type": "timetable", "readable": true, "confidence": "high"}')
+            return SimpleNamespace(text=json.dumps(model_reply('timetable')))
 
         client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
         unt = self.catalog.get('unt_certificate')
         with patch.object(doc_check, '_gemini', return_value=client), patch.object(doc_check, 'enabled', return_value=True), \
              patch('builtins.print') as printed:
             verdict = doc_check.check(b'%PDF-1.4 SPECIMEN NAME SURNAME 950101300123', 'application/pdf', unt, self.catalog)
+            doc_check.check(b'synthetic', 'image/jpeg', self.catalog.get('school_certificate'), self.catalog)
         self.assertEqual((verdict.outcome, verdict.detected), ('wrong', 'timetable'))
         contents, config = requests[0]
         parts = contents[0].parts
         self.assertEqual(parts[0].inline_data.mime_type, 'application/pdf')
         question = parts[1].text
-        self.assertEqual(question, doc_check.prompt(self.catalog))  # the same question for every request
+        self.assertEqual(question, doc_check.prompt(self.catalog))
+        self.assertEqual(question, requests[1][0][0].parts[1].text)  # the same question for every request
         self.assertNotIn('requested', question.lower())
+        self.assertIn('school_certificate__transcript:', question)
         self.assertEqual(config.response_mime_type, 'application/json')
         logged = ' '.join(str(c.args[0]) for c in printed.call_args_list)
         self.assertIn('requested=unt_certificate detected=timetable', logged)
         for secret in ('SPECIMEN', 'SURNAME', '950101300123'):
             self.assertNotIn(secret, logged)
+
+    def test_a_reply_without_the_answers_goes_to_the_next_model(self):
+        asked = []
+
+        def generate_content(model, contents, config):
+            asked.append(model)
+            if model == 'primary-model':
+                return SimpleNamespace(text='{"document_type": "fluorography", "readable": true, "confidence": "high"}')
+            return SimpleNamespace(text=json.dumps(model_reply('fluorography', fluorography__report=False)))
+
+        client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+        with patch.object(core, 'AI_PROVIDER', 'gemini'), patch.object(core, 'MODEL', 'primary-model'), \
+             patch.object(core, 'FALLBACK_MODEL', 'backup-model'), patch.object(doc_check, 'MODEL', ''), \
+             patch.object(doc_check, '_gemini', return_value=client), \
+             patch.object(doc_check, 'enabled', return_value=True), patch('builtins.print') as printed:
+            verdict = doc_check.check(b'synthetic scan', 'application/pdf', self.catalog.get('fluorography'), self.catalog)
+        self.assertEqual(asked, ['primary-model', 'backup-model'])
+        self.assertEqual((verdict.outcome, verdict.unmet), ('unmet', ('report',)))
+        self.assertIn('-> unmet unmet=report', ' '.join(str(c.args[0]) for c in printed.call_args_list))
 
     def test_a_busy_or_missing_model_hands_over_to_the_next(self):
         """A model over its per-minute quota (429) is not asked again, a model that
@@ -173,7 +242,7 @@ class DocCheckTests(unittest.TestCase):
                 raise errors.ClientError(429, {'error': {'code': 429, 'message': 'quota', 'status': 'RESOURCE_EXHAUSTED'}})
             if model == 'gemini-2.5-flash-lite':
                 raise errors.ClientError(404, {'error': {'code': 404, 'message': 'gone', 'status': 'NOT_FOUND'}})
-            return SimpleNamespace(text='{"document_type": "not_a_document", "readable": true, "confidence": "high"}')
+            return SimpleNamespace(text=json.dumps(model_reply('not_a_document')))
 
         client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
         photo = self.catalog.get('photo_3x4')
@@ -197,7 +266,7 @@ class DocCheckTests(unittest.TestCase):
             asked.append(model)
             if model == 'primary-model' or len(asked) <= 4:  # the whole first round is overloaded
                 raise overloaded
-            return SimpleNamespace(text='{"document_type": "identity_card", "readable": true, "confidence": "high"}')
+            return SimpleNamespace(text=json.dumps(model_reply('identity_card')))
 
         client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
         unt = self.catalog.get('unt_certificate')
@@ -229,71 +298,61 @@ class StoreTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def save(self, doc_type, name='scan.pdf'):
-        return self.db.save(self.catalog, '240103149', 42, doc_type, kind='document', file_id='f-' + doc_type,
-                            file_name=name, mime_type='application/pdf', file_size=1000)
+    def test_results_and_what_is_still_not_ready(self):
+        self.db.start(self.catalog, '240103149', 'grant')
+        checklist = self.db.record(self.catalog, '240103149', 'unt_certificate', documents.READY)
+        self.assertEqual([d.id for d in documents.not_ready(self.catalog, checklist)],
+                         [d for d in GRANT_REQUIRED if d != 'unt_certificate'])
+        checklist = self.db.record(self.catalog, '240103149', 'school_certificate', documents.NOT_READY,
+                                   unmet=('transcript',))
+        check = checklist.checks['school_certificate']
+        self.assertEqual((check.result, check.unmet, check.detected), (documents.NOT_READY, ('transcript',), ''))
+        self.db.record(self.catalog, '240103149', 'medical_075', documents.NOT_READY, detected='passport')
+        self.assertEqual(self.db.get('240103149').checks['medical_075'].detected, 'passport')
 
-    def test_submit_is_blocked_until_every_required_document_is_there(self):
-        self.db.start(self.catalog, '240103149', 42, 'grant')
-        self.save('unt_certificate')
-        result = self.db.submit(self.catalog, '240103149', 42)
-        self.assertEqual([d.id for d in result.missing], [d for d in GRANT_REQUIRED if d != 'unt_certificate'])
-        self.assertEqual(result.sent, [])
-        self.assertEqual(result.submission.status, documents.DRAFT)
-        self.assertEqual(result.submission.documents['unt_certificate'].status, documents.UPLOADED)
-
+        self.db.record(self.catalog, '240103149', 'school_certificate', documents.READY)  # a better file
+        self.assertEqual(self.db.get('240103149').checks['school_certificate'].unmet, ())
         for doc in GRANT_REQUIRED:
-            if doc != 'unt_certificate':
-                self.save(doc)
-        result = self.db.submit(self.catalog, '240103149', 42)
-        self.assertEqual(result.missing, [])
-        self.assertEqual(len(result.sent), 9)
-        self.assertEqual(result.submission.status, documents.UNDER_REVIEW)
-        self.assertTrue(result.submission.submitted_at)
-        self.assertEqual(len(self.db.pending_reviews()), 9)
-        again = self.db.submit(self.catalog, '240103149', 42)
-        self.assertEqual(again.sent, [])  # nothing new
+            self.db.record(self.catalog, '240103149', doc, documents.READY)
+        self.assertEqual(documents.not_ready(self.catalog, self.db.get('240103149')), [])
 
-    def test_review_reject_reupload_and_verify(self):
-        self.db.start(self.catalog, '240103149', 42, 'grant')
-        for doc in GRANT_REQUIRED:
-            self.save(doc)
-        sent = {d.doc_type: d for d in self.db.submit(self.catalog, '240103149', 42).sent}
+        paid = self.db.start(self.catalog, '240103149', 'paid')  # the results stay; the list changes
+        self.assertEqual(paid.checks['unt_certificate'].result, documents.READY)
+        self.assertEqual([d.id for d in documents.not_ready(self.catalog, paid)], ['tuition_receipt'])
 
-        rejected = self.db.review(self.catalog, sent['photo_3x4'].id, verified=False, reviewer='staff', reason='unreadable')
-        self.assertEqual(rejected.submission.status, documents.NEEDS_CORRECTION)
-        self.assertEqual(rejected.document.reason, 'unreadable')
-        self.assertIsNone(self.db.review(self.catalog, sent['photo_3x4'].id, verified=True, reviewer='staff'))
-        self.assertEqual([d.id for d in self.db.submit(self.catalog, '240103149', 42).missing], ['photo_3x4'])
-
-        self.save('photo_3x4', 'new.pdf')
-        self.assertEqual(self.db.get('240103149').status, documents.DRAFT)
-        resent = self.db.submit(self.catalog, '240103149', 42).sent
-        self.assertEqual([d.doc_type for d in resent], ['photo_3x4'])
-
-        completed = []
-        for doc in [sent[t] for t in GRANT_REQUIRED if t != 'photo_3x4'] + resent:
-            result = self.db.review(self.catalog, doc.id, verified=True, reviewer='staff')
-            completed.append(result.completed)
-        self.assertEqual(completed, [False] * 8 + [True])
-        self.assertEqual(self.db.get('240103149').status, documents.VERIFIED)
-
-    def test_replaced_file_cannot_be_reviewed_and_track_change_recomputes(self):
-        self.db.start(self.catalog, '240103149', 42, 'grant')
-        for doc in GRANT_REQUIRED:
-            self.save(doc)
-        old = {d.doc_type: d for d in self.db.submit(self.catalog, '240103149', 42).sent}
-        self.save('unt_certificate', 'better.pdf')  # replaced while under review
-        self.assertIsNone(self.db.review(self.catalog, old['unt_certificate'].id, verified=True, reviewer='staff'))
-        submission = self.db.start(self.catalog, '240103149', 42, 'paid')
-        self.assertEqual(submission.status, documents.DRAFT)
-        self.assertEqual([d.id for d in documents.missing_required(self.catalog, 'paid', submission.documents)],
-                         ['tuition_receipt'])
+    def test_bad_input_is_refused(self):
         with self.assertRaises(ValueError):
-            self.db.start(self.catalog, '240103149', 42, 'unknown')
+            self.db.start(self.catalog, '240103149', 'unknown')
+        self.db.start(self.catalog, '240103149', 'grant')
+        with self.assertRaises(ValueError):
+            self.db.record(self.catalog, '240103149', 'unt_certificate', 'verified')
+        with self.assertRaises(ValueError):
+            self.db.record(self.catalog, '240103149', 'diploma', documents.READY)
         with self.assertRaises(LookupError):
-            self.db.save(self.catalog, 'nobody', 1, 'unt_certificate', kind='document', file_id='x',
-                         file_name='x.pdf', mime_type='application/pdf', file_size=1)
+            self.db.record(self.catalog, 'nobody', 'unt_certificate', documents.READY)
+        self.assertIsNone(self.db.get('nobody'))
+
+    def test_the_old_review_data_is_removed_and_the_track_kept(self):
+        path = Path(self.temp.name) / 'old.db'
+        conn = sqlite3.connect(path)
+        conn.executescript("""
+            CREATE TABLE submissions (student_id TEXT PRIMARY KEY, chat_id INTEGER, track TEXT, status TEXT,
+                                      submitted_at TEXT, updated_at TEXT);
+            CREATE TABLE submitted_documents (id INTEGER PRIMARY KEY, student_id TEXT, doc_type TEXT, kind TEXT,
+                                              file_id TEXT, file_name TEXT, status TEXT, uploaded_at TEXT);
+            INSERT INTO submissions VALUES ('240103149', 42, 'paid', 'under_review', '2026-11-01', '2026-11-01');
+            INSERT INTO submitted_documents VALUES (1, '240103149', 'medical_075', 'document', 'secret-file-id',
+                                                    'Ivanov 075.pdf', 'under_review', '2026-11-01');
+        """)
+        conn.commit()
+        conn.close()
+        db = documents.DocumentStore(path)
+        checklist = db.get('240103149')
+        self.assertEqual((checklist.track, checklist.checks), ('paid', {}))
+        tables = {row[0] for row in sqlite3.connect(path).execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertEqual(tables, {'checklists', 'document_checks'})
+        documents.DocumentStore(path)  # opening it again changes nothing
+        self.assertEqual(db.get('240103149').track, 'paid')
 
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -301,40 +360,25 @@ from test_durable_reminders import FakeRedis  # noqa: E402
 
 
 class DocumentRedis(FakeRedis):
-    """FakeRedis plus what RedisDocumentStore uses: hashes and its one script."""
+    """FakeRedis plus RedisDocumentStore's one script."""
 
     def __init__(self):
         super().__init__()
-        self.hashes = {}
         self.meanwhile = None  # runs once just before the next write: another instance writing
 
     def run(self, command):
         name, *args = command
-        name = name.upper()
-        if name == 'EVAL':
-            self.commands.append(name)
-            script, keys, record, review, owner, *argv = args
-            assert script == documents.CAS_SCRIPT and keys == '3'
+        if name.upper() == 'EVAL':
+            self.commands.append('EVAL')
+            script, keys, key, expected, new = args
+            assert script == documents.CAS_SCRIPT and keys == '1'
             if self.meanwhile:
                 meanwhile, self.meanwhile = self.meanwhile, None
                 meanwhile()
-            if (self.values.get(record) or '') != argv[0]:
+            if (self.values.get(key) or '') != expected:
                 return 0
-            self.values[record] = argv[1]
-            added = int(argv[3])
-            for doc_id in argv[4:4 + added]:
-                self.sets.setdefault(review, set()).add(doc_id)
-                self.hashes.setdefault(owner, {})[doc_id] = argv[2]
-            for doc_id in argv[4 + added:]:
-                self.sets.setdefault(review, set()).discard(doc_id)
-                self.hashes.setdefault(owner, {}).pop(doc_id, None)
+            self.values[key] = new
             return 1
-        if name == 'HGET':
-            self.commands.append(name)
-            return self.hashes.get(args[0], {}).get(args[1])
-        if name == 'HMGET':
-            self.commands.append(name)
-            return [self.hashes.get(args[0], {}).get(field) for field in args[1:]]
         return super().run(command)
 
     def documents_store(self, secret='offline-documents-secret'):
@@ -350,44 +394,46 @@ class RedisStoreTests(StoreTests):
         self.redis = DocumentRedis()
         self.db = self.redis.documents_store()
 
-    def test_a_cold_start_keeps_every_submission(self):
-        self.db.start(self.catalog, '240103149', 42, 'grant')
+    def test_a_cold_start_keeps_every_result(self):
+        self.db.start(self.catalog, '240103149', 'grant')
         for doc in GRANT_REQUIRED:
-            self.save(doc)
-        self.db.submit(self.catalog, '240103149', 42)
+            self.db.record(self.catalog, '240103149', doc, documents.READY)
         fresh = self.redis.documents_store()  # a new instance: nothing in memory
-        self.assertEqual(fresh.get('240103149').status, documents.UNDER_REVIEW)
-        self.assertEqual(len(fresh.pending_reviews()), 9)
-        self.assertEqual(fresh.pending_reviews(limit=2)[0][1], 'grant')
+        self.assertEqual(documents.not_ready(self.catalog, fresh.get('240103149')), [])
 
     def test_records_are_encrypted_and_keyed_without_the_number(self):
-        self.db.start(self.catalog, '240103149', 42, 'grant')
-        self.save('unt_certificate', 'Ivanov passport.pdf')
-        stored = json.dumps([self.redis.values, self.redis.hashes], ensure_ascii=False)
-        for plain in ('240103149', 'Ivanov', 'unt_certificate', 'f-unt_certificate'):
+        self.db.start(self.catalog, '240103149', 'grant')
+        self.db.record(self.catalog, '240103149', 'unt_certificate', documents.NOT_READY, detected='passport')
+        stored = json.dumps(self.redis.values, ensure_ascii=False)
+        for plain in ('240103149', 'unt_certificate', 'passport', 'not_ready', 'grant'):
             self.assertNotIn(plain, stored)
         other = self.redis.documents_store(secret='another-secret')
         self.assertIsNone(other.get('240103149'))  # the key depends on the secret
 
     def test_two_writers_at_once_lose_nothing(self):
-        self.db.start(self.catalog, '240103149', 42, 'grant')
-        for doc in GRANT_REQUIRED:
-            self.save(doc)
-        sent = {d.doc_type: d for d in self.db.submit(self.catalog, '240103149', 42).sent}
+        self.db.start(self.catalog, '240103149', 'grant')
         other = self.redis.documents_store()
-        # While the admissions office verifies one file, the student uploads another.
-        self.redis.meanwhile = lambda: other.save(
-            self.catalog, '240103149', 42, 'fluorography', kind='document', file_id='f-new',
-            file_name='new.pdf', mime_type='application/pdf', file_size=1)
-        result = self.db.review(self.catalog, sent['unt_certificate'].id, verified=True, reviewer='staff')
-        self.assertEqual(result.document.status, documents.VERIFIED)
-        current = self.db.get('240103149').documents
-        self.assertEqual(current['unt_certificate'].status, documents.VERIFIED)
-        self.assertEqual(current['fluorography'].file_id, 'f-new')  # the upload survived
-        pending = {doc.doc_type for doc, _ in self.db.pending_reviews()}
-        self.assertNotIn('unt_certificate', pending)
-        self.assertNotIn('fluorography', pending)  # replaced: no longer waiting for review
-        self.assertEqual(len(pending), 7)
+        # While one check is recorded, another instance records a second one.
+        self.redis.meanwhile = lambda: other.record(self.catalog, '240103149', 'fluorography', documents.UNCLEAR)
+        self.db.record(self.catalog, '240103149', 'unt_certificate', documents.READY)
+        checks = self.db.get('240103149').checks
+        self.assertEqual({doc: check.result for doc, check in checks.items()},
+                         {'unt_certificate': documents.READY, 'fluorography': documents.UNCLEAR})
+
+    def test_the_old_review_record_is_migrated_and_deleted(self):
+        digest = self.db._digest('240103149')
+        old_key = self.db.prefix + 'student:' + digest
+        self.redis.values[old_key] = self.db._seal({
+            'student_id': '240103149', 'chat_id': 42, 'track': 'paid', 'status': 'under_review',
+            'documents': [{'id': 1, 'doc_type': 'medical_075', 'file_id': 'secret-file-id',
+                           'file_name': 'Ivanov 075.pdf', 'status': 'under_review'}]})
+        checklist = self.db.get('240103149')
+        self.assertEqual((checklist.track, checklist.checks), ('paid', {}))
+        self.assertNotIn(old_key, self.redis.values)
+        record = self.db._open(self.redis.values[self.db._record_key(digest)])
+        self.assertNotIn('secret-file-id', json.dumps(record))
+        self.db.record(self.catalog, '240103149', 'medical_075', documents.READY)
+        self.assertEqual(self.db.get('240103149').track, 'paid')
 
     def test_redis_down_is_a_storage_error(self):
         self.redis.down = True
@@ -407,6 +453,9 @@ class RedisStoreTests(StoreTests):
             with patch.dict(os.environ, {**clean, 'DOCUMENTS_DB_PATH': str(Path(temp) / 'x.db'),
                                          'KV_REST_API_URL': 'https://kv.test', 'KV_REST_API_TOKEN': 't'}):
                 self.assertIsInstance(documents.store(), documents.DocumentStore)  # an explicit file wins
+
+    def test_the_old_review_data_is_removed_and_the_track_kept(self):
+        pass  # SQLite only; the Redis migration has its own test above
 
 
 class FakePortalLogin:
@@ -453,14 +502,13 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         mocked('get_me', new=AsyncMock(return_value=User(999, 'Hub', True, username='hub_test_bot')))
         self.send_document = mocked('send_document', new=AsyncMock(return_value=message))
         self.send_photo = mocked('send_photo', new=AsyncMock(return_value=message))
-        self.edit_caption = mocked('edit_message_caption', new=AsyncMock(return_value=message))
         self.edit_markup = mocked('edit_message_reply_markup', new=AsyncMock(return_value=message))
         for p in (
             patch.object(telegram_bot, 'STATE_FILE', Path(self.temp.name) / 'state.pickle'),
             patch.object(documents, 'DB_PATH', Path(self.temp.name) / 'documents.db'),
             patch.dict(documents._stores, clear=True),
-            patch.dict(os.environ, {'DOCUMENTS_REVIEWER_IDS': '777'}),
-            patch.object(doc_check, 'enabled', return_value=False),  # the format checks only; see DocCheckFlowTests
+            patch.dict(os.environ, {'DOCUMENTS_REVIEWER_IDS': '777'}),  # an old setting: it does nothing now
+            patch.object(doc_check, 'enabled', return_value=False),  # the format checks only; see the AI tests
             patch.object(assistant, 'run', new=AsyncMock(return_value=assistant.Answer(text='AI answer', lang='en'))),
         ):
             self.patches.append(p)
@@ -481,6 +529,10 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         self.assertEqual(self.errors, [])
+        # Nothing is ever forwarded: there is no review by staff any more.
+        self.send_document.assert_not_awaited()
+        self.send_photo.assert_not_awaited()
+        self.assertEqual([c for c in self.send.call_args_list if c.kwargs.get('chat_id') == 777], [])
         await self.app.shutdown()
         for p in reversed(self.patches):
             p.stop()
@@ -491,7 +543,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------ helpers ----
 
     def user(self, user_id):
-        return {'id': user_id, 'is_bot': False, 'first_name': 'Staff' if user_id == 777 else 'Student'}
+        return {'id': user_id, 'is_bot': False, 'first_name': 'Student'}
 
     async def process(self, payload):
         self.counter += 1
@@ -531,26 +583,39 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
     def last_text(self):
         return self.sent_texts()[-1]
 
+    def last_buttons(self):
+        return [b.callback_data for row in self.send.call_args.kwargs['reply_markup'].inline_keyboard for b in row]
+
     def link_portal(self, student_id='240103149'):
         self.app.user_data[42]['portal'] = {'student_id': student_id, 'cookies': {}}
 
-    async def upload_all(self, required):
-        for doc in required:
-            await self.tap(f'docs:up:{doc}')
-            if doc == 'photo_3x4':
-                await self.upload(photo=True)
-            else:
-                await self.upload(name=f'{doc}.pdf')
-
-    def submission(self):
+    def checklist(self):
         return documents.store().get('240103149')
+
+    def result(self, doc_id):
+        check = self.checklist().checks.get(doc_id)
+        return check.result if check else documents.MISSING
+
+    def stored_text(self):
+        """Everything the store holds about the student, readable."""
+        db = documents.store()
+        if isinstance(db, documents.RedisDocumentStore):
+            return json.dumps([db._open(value) for value in self.redis.values.values()], ensure_ascii=False)
+        conn = sqlite3.connect(documents.DB_PATH)
+        tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        return repr([conn.execute(f'SELECT * FROM {table}').fetchall() for table in tables])
+
+    async def start_checklist(self):
+        self.link_portal()
+        await self.text('/documents')
+        await self.tap('docs:track:grant')
 
     # -------------------------------------------------------------- tests ----
 
     async def test_sign_in_first_then_checklist_opens(self):
         await self.text('/documents')
         self.assertIn('first sign in to the university portal', self.last_text())
-        self.assertIn('This is a student-project prototype: documents are not officially sent to SDU', self.last_text())
+        self.assertIn('The bot sends your documents nowhere', self.last_text())
         buttons = self.send.call_args.kwargs['reply_markup'].inline_keyboard[0]
         self.assertEqual([b.callback_data for b in buttons], ['docs:signin', 'docs:nosignin'])
         self.assertEqual(self.app.user_data[42]['login_flow'], 'documents')
@@ -581,136 +646,58 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('login_flow', self.app.user_data[-100])
         self.ai.assert_not_awaited()
 
-    async def test_qa_scenario_2_missing_document_blocks_submission(self):
+    async def test_checklist_shows_what_meets_the_conditions_and_submits_nothing(self):
         self.link_portal()
         await self.tap('menu:documents')
         self.assertIn('How are you enrolling?', self.last_text())
         await self.tap('docs:track:grant')
         board = self.edit.call_args.kwargs
-        self.assertIn('Status: draft', board['text'])
-        self.assertIn('⬜ UNT certificate — missing', board['text'])
+        self.assertIn('Meets the conditions: 0 of 9 required documents', board['text'])
+        self.assertIn('⬜ UNT certificate — not checked yet', board['text'])
+        self.assertIn('⬜ Military ID (copy) — if you have completed compulsory military service', board['text'])
         self.assertIn('sdu.edu.kz/en/admission-3-2', board['text'])
-        self.assertIn('Official submission is through admissions.sdu.edu.kz and the Admissions Office.', board['text'])
+        self.assertIn('Take the originals and copies to the SDU Admissions Office yourself', board['text'])
+        buttons = [b.callback_data for row in board['reply_markup'].inline_keyboard for b in row]
+        self.assertEqual(buttons[-2:], ['docs:refresh', 'docs:tracks'])
+        self.assertEqual(len(buttons), 12 + 2)  # 9 required + 3 optional documents of the grant track
+        self.assertNotIn('docs:submit', buttons)
+
+        await self.tap('docs:up:photo_3x4')
+        self.assertIn('Send «Photo 3×4 cm» as a file', self.last_text())
+        self.assertIn('The file is not stored', self.last_text())
+        self.assertIn('ℹ️ The Admissions Office needs 6 printed copies.', self.last_text())
         await self.tap('docs:up:unt_certificate')
-        self.assertIn('Send «UNT certificate» as a file', self.last_text())
-        await self.upload(name='unt.pdf')
-        self.assertIn('✅ «UNT certificate» uploaded: unt.pdf', self.last_text())
-        self.assertIn('📎 UNT certificate — uploaded, not submitted yet', self.last_text())
-
-        await self.tap('docs:submit')
-        warning = self.last_text()
-        self.assertIn('Please upload the missing document', warning)
-        self.assertIn('«School certificate with transcript»', warning)
-        self.assertNotIn('UNT certificate', warning)
-        upload_buttons = [row[0].callback_data for row in self.send.call_args.kwargs['reply_markup'].inline_keyboard]
-        self.assertEqual(len(upload_buttons), 8)
-        self.assertEqual(self.submission().status, documents.DRAFT)
-        self.assertEqual(self.submission().documents['unt_certificate'].status, documents.UPLOADED)
-        self.send_document.assert_not_awaited()
-
-        self.app.user_data[42]['lang'] = 'kk'
-        await self.tap('docs:submit')
-        self.assertIn('Жетіспейтін құжатты жүктеңіз', self.last_text())
-
-    async def test_qa_scenario_1_successful_submission_then_verification(self):
-        self.link_portal()
-        self.app.user_data[777]['lang'] = 'en'
-        await self.text('/documents')
-        await self.tap('docs:track:grant')
-        await self.upload_all(GRANT_REQUIRED)
-        self.assertEqual(self.submission().status, documents.DRAFT)
-
-        await self.tap('docs:submit')
-        submitted = [text for text in self.sent_texts(chat_id=42) if 'Submission successful' in text]
-        self.assertEqual(len(submitted), 1)
-        self.assertIn('Status: under review (since', submitted[0])  # deferred: waits for staff
-        self.assertIn('⏳ UNT certificate — under review', submitted[0])
-        self.assertIn('not officially sent to SDU', submitted[0])  # never mistaken for an official submission
-        self.assertEqual(self.submission().status, documents.UNDER_REVIEW)
-        header = [c for c in self.send.call_args_list if c.kwargs.get('chat_id') == 777]
-        self.assertIn('Student number: 240103149', header[0].kwargs['text'])
-        self.assertEqual(self.send_document.await_count, 8)
-        self.assertEqual(self.send_photo.await_count, 1)
-        review_buttons = self.send_document.call_args.kwargs['reply_markup'].inline_keyboard[0]
-        self.assertEqual([b.text for b in review_buttons], ['✅ Verify', '❌ Reject'])
-
-        sent = sorted(self.submission().documents.values(), key=lambda d: d.id)
-        for doc in sent:
-            await self.tap(f'docr:ok:{doc.id}', user_id=777, caption='240103149 · State grant', document={
-                'file_id': doc.file_id, 'file_unique_id': f'r{doc.id}'})
+        await self.upload(name='unt.pdf')  # the AI check is off here: the format only
         texts = self.sent_texts()
-        self.assertIn('✅ Your document «UNT certificate» has been verified.', texts)
-        self.assertEqual(texts[-1], '🎉 All required documents are verified. Your document submission is complete!')
-        self.assertIn('Verified · Staff', self.edit_caption.call_args.kwargs['caption'])
-        self.assertEqual(self.submission().status, documents.VERIFIED)
-        await self.text('/documents')
-        self.assertIn('all required documents are verified', self.last_text())
+        self.assertIn('⏳ The format of «UNT certificate» is fine. The content check is switched off in this bot.', texts)
+        self.assertIn('⏳ UNT certificate — format OK, content not checked yet', self.last_text())
+        self.assertIn('Meets the conditions: 0 of 9', self.last_text())
+        self.assertEqual(self.result('unt_certificate'), documents.UNCHECKED)
+        self.assertNotIn('doc_pending', self.app.user_data[42])
+
+        await self.tap('docs:submit')  # a button of the old review flow: the checklist is shown again
+        self.assertIn('Meets the conditions: 0 of 9', self.edit.call_args.kwargs['text'])
+        await self.tap('docr:ok:1')    # a staff button of the old flow: nothing happens
+        self.app.user_data[42]['lang'] = 'kk'
+        await self.tap('docs:refresh')
+        self.assertIn('Шарттарға сай: 0 / 9 міндетті құжат', self.edit.call_args.kwargs['text'])
         self.ai.assert_not_awaited()
 
-    async def test_wrong_format_and_size_are_refused_and_nothing_is_stored(self):
+    async def test_wrong_format_and_size_are_refused_and_nothing_is_recorded(self):
         self.link_portal()
         await self.text('/documents')
         await self.tap('docs:track:paid')
         await self.tap('docs:up:photo_3x4')
         await self.upload(name='photo.pdf', mime='application/pdf')
-        self.assertIn('«Photo 3×4 cm» was not accepted: wrong file format (PDF). Allowed: JPG, PNG', self.last_text())
+        self.assertIn("«Photo 3×4 cm» cannot be checked: wrong file format (PDF). Allowed: JPG, PNG", self.last_text())
         await self.upload(name='essay.docx', mime='application/msword')
         self.assertIn('wrong file format (DOCX)', self.last_text())
         await self.upload(name='huge.png', mime='image/png', size=11 * 1024 * 1024)
         self.assertIn('the file is too large (11 MB, the limit is 10 MB)', self.last_text())
-        self.assertNotIn('photo_3x4', self.submission().documents)
+        self.assertEqual(self.result('photo_3x4'), documents.MISSING)
         await self.upload(name='me.png', mime='image/png')  # the document is still chosen
-        self.assertEqual(self.submission().documents['photo_3x4'].file_name, 'me.png')
+        self.assertEqual(self.result('photo_3x4'), documents.UNCHECKED)
         self.ai.assert_not_awaited()
-
-    async def test_rejected_document_is_uploaded_again(self):
-        self.link_portal()
-        await self.text('/documents')
-        await self.tap('docs:track:grant')
-        await self.upload_all(GRANT_REQUIRED)
-        await self.tap('docs:submit')
-        unt = self.submission().documents['unt_certificate']
-
-        await self.tap(f'docr:no:{unt.id}', user_id=777, caption='x', document={'file_id': 'a', 'file_unique_id': 'b'})
-        reasons = [row[0].callback_data for row in self.edit_markup.call_args.kwargs['reply_markup'].inline_keyboard]
-        self.assertEqual(reasons, [f'docr:no:{unt.id}:unreadable', f'docr:no:{unt.id}:wrong_document',
-                                   f'docr:no:{unt.id}:invalid', f'docr:back:{unt.id}'])
-        await self.tap(f'docr:no:{unt.id}:unreadable', user_id=777, caption='x',
-                       document={'file_id': 'a', 'file_unique_id': 'b'})
-        self.assertIn('«UNT certificate» was rejected: the file is unreadable', self.last_text())
-        self.assertEqual(self.send.call_args.kwargs['reply_markup'].inline_keyboard[0][0].callback_data,
-                         'docs:up:unt_certificate')
-        self.assertEqual(self.submission().status, documents.NEEDS_CORRECTION)
-
-        await self.tap('docs:up:unt_certificate')
-        await self.upload(name='unt-clear.pdf')
-        self.send_document.reset_mock()
-        await self.tap('docs:submit')
-        self.assertEqual(self.send_document.await_count, 1)  # only the new file goes to staff
-        self.assertEqual(self.submission().status, documents.UNDER_REVIEW)
-        # The old file's buttons no longer change anything.
-        await self.tap(f'docr:ok:{unt.id}', user_id=777, caption='x', document={'file_id': 'a', 'file_unique_id': 'b'})
-        self.assertTrue(self.answer.call_args.kwargs.get('show_alert'))
-        self.assertEqual(self.submission().documents['unt_certificate'].status, documents.UNDER_REVIEW)
-
-    async def test_only_admissions_staff_can_review(self):
-        self.link_portal()
-        await self.text('/documents')
-        await self.tap('docs:track:grant')
-        await self.upload_all(GRANT_REQUIRED)
-        await self.tap('docs:submit')
-        unt = self.submission().documents['unt_certificate']
-        await self.tap(f'docr:ok:{unt.id}')  # the student tries to verify their own file
-        self.assertEqual(self.answer.call_args.kwargs.get('text'), 'Only admissions staff can do this.')
-        await self.text('/review')
-        self.assertEqual(self.last_text(), 'Only admissions staff can do this.')
-        self.assertEqual(self.submission().documents['unt_certificate'].status, documents.UNDER_REVIEW)
-
-        self.send_document.reset_mock()
-        self.send_photo.reset_mock()
-        await self.text('/review', user_id=777)
-        self.assertIn('Files waiting for review: 9', self.last_text())
-        self.assertEqual(self.send_document.await_count + self.send_photo.await_count, 9)
 
     async def test_files_without_a_chosen_document_and_cancel(self):
         await self.upload(name='screenshot.png', mime='image/png')  # not using /documents
@@ -720,7 +707,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         await self.tap('docs:track:grant')
         await self.upload(name='scan.pdf')
         self.assertIn('Which document is this?', self.last_text())
-        self.assertEqual(self.submission().documents, {})
+        self.assertEqual(self.checklist().checks, {})
 
         await self.tap('docs:up:medical_075')
         await self.text('/cancel')
@@ -749,8 +736,9 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         # /documents is no longer in the "/" menu, but the 📄 button in 📋 Processes keeps it.
         self.assertNotIn('documents', [name for name, _ in telegram_bot.COMMAND_LABELS['en']])
         self.assertIn(('documents', 'menu:documents'), [b for row in telegram_bot.SECTION_BUTTONS['process'] for b in row])
+        await self.text('/review')  # the staff command of the old flow is gone
+        self.assertNotIn('Only admissions staff', self.last_text())
         self.ai.assert_not_awaited()
-
 
     # ------------------------------------------------------- the AI check ----
 
@@ -774,71 +762,123 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                 await self.upload(name=name)
         return model
 
-    async def start_checklist(self):
-        self.link_portal()
-        await self.text('/documents')
-        await self.tap('docs:track:grant')
+    async def test_qa_all_required_documents_meet_the_conditions(self):
+        await self.start_checklist()
+        for doc in GRANT_REQUIRED:
+            await self.checked_upload(doc, model_reply(doc_check.label_for(doc)), photo=doc == 'photo_3x4')
+            self.assertEqual(self.edit.call_args.kwargs['text'],
+                             f'✅ «{documents.load_catalog().get(doc).label("en")}» meets the conditions.')
+        board = self.last_text()
+        self.assertIn('🎉 All required documents meet the conditions. Take the originals and copies to the '
+                      'Admissions Office.', board)
+        self.assertIn('✅ UNT certificate — meets the conditions', board)
+        self.assertIn('⬜ IELTS or SDU Language School certificate — if you have one', board)  # optional
+        self.assertEqual(documents.not_ready(documents.load_catalog(), self.checklist()), [])
+        self.ai.assert_not_awaited()
 
-    async def test_ai_check_refuses_another_document_and_saves_nothing(self):
+    async def test_ai_check_another_document_does_not_meet_the_conditions(self):
         await self.start_checklist()
         for detected, kind in (('timetable', 'a class timetable'), ('passport', 'a passport'),
                                ('student_id_card', 'a student ID card')):
             with self.subTest(detected=detected):
-                model = await self.checked_upload('unt_certificate', {
-                    'document_type': detected, 'readable': True, 'confidence': 'high'})
+                model = await self.checked_upload('unt_certificate', model_reply(detected))
                 model.assert_called_once()
                 self.assertEqual(self.edit.call_args.kwargs['text'],
-                                 f"❌ This file doesn't look like «UNT certificate» — it looks like {kind}. "
-                                 "It was not saved. Please send «UNT certificate».")
-                self.assertNotIn('unt_certificate', self.submission().documents)
+                                 f"⚠️ This file doesn't look like «UNT certificate» — it looks like {kind}. "
+                                 "Please send «UNT certificate».")
+                self.assertIn(f'⚠️ UNT certificate — does not meet the conditions: it looks like {kind}',
+                              self.last_text())
+                check = self.checklist().checks['unt_certificate']
+                self.assertEqual((check.result, check.detected), (documents.NOT_READY, detected))
                 self.assertEqual(self.app.user_data[42]['doc_pending']['type'], 'unt_certificate')
+
+    async def test_ai_check_names_the_condition_that_is_not_met(self):
+        await self.start_checklist()
+        await self.checked_upload('school_certificate',
+                                  model_reply('school_certificate', school_certificate__transcript=False))
+        self.assertEqual(self.edit.call_args.kwargs['text'],
+                         '⚠️ «School certificate with transcript» does not meet the conditions yet:\n'
+                         '• the transcript (the page with grades) is not visible — put the certificate and its '
+                         'transcript into one PDF\nPlease send a corrected file.')
+        self.assertIn('⚠️ School certificate with transcript — does not meet the conditions: the transcript',
+                      self.last_text())
+        self.assertEqual(self.checklist().checks['school_certificate'].unmet, ('transcript',))
+        self.assertEqual(self.app.user_data[42]['doc_pending']['type'], 'school_certificate')
+
+        with self.ai_check(model_reply('school_certificate')):  # the corrected file follows at once
+            await self.upload(name='certificate-and-transcript.pdf')
+        self.assertIn('✅ School certificate with transcript — meets the conditions', self.last_text())
+        self.assertEqual(self.result('school_certificate'), documents.READY)
+        self.assertNotIn('doc_pending', self.app.user_data[42])
+
+        self.app.user_data[42]['lang'] = 'kk'
+        await self.checked_upload('fluorography', model_reply('fluorography', fluorography__report=False))
+        self.assertIn('дәрігердің қорытындысы көрінбейді', self.edit.call_args.kwargs['text'])
 
     async def test_ai_check_asks_for_a_clearer_file(self):
         await self.start_checklist()
-        await self.checked_upload('unt_certificate', {
-            'document_type': 'unt_certificate', 'readable': False, 'confidence': 'low'})
-        self.assertIn("I can't see this file clearly enough to confirm it is «UNT certificate»",
+        await self.checked_upload('unt_certificate', model_reply('unt_certificate', readable=False, confidence='low'))
+        self.assertIn("I can't see this file clearly enough to check «UNT certificate»",
                       self.edit.call_args.kwargs['text'])
-        self.assertNotIn('unt_certificate', self.submission().documents)
+        self.assertIn('❓ UNT certificate — unclear — send a sharper file', self.last_text())
+        self.assertEqual(self.result('unt_certificate'), documents.UNCLEAR)
 
     async def test_ai_check_accepts_the_right_document(self):
         await self.start_checklist()
-        await self.checked_upload('unt_certificate', {
-            'document_type': 'unt_certificate', 'readable': True, 'confidence': 'high'}, name='unt.pdf')
-        self.assertEqual(self.edit.call_args.kwargs['text'], '🤖 Checked: the file looks like «UNT certificate».')
-        self.assertIn('«UNT certificate» uploaded: unt.pdf', self.last_text())
-        self.assertEqual(self.submission().documents['unt_certificate'].status, documents.UPLOADED)
-        await self.checked_upload('photo_3x4', {
-            'document_type': 'portrait_photo', 'readable': True, 'confidence': 'high'}, photo=True)
-        self.assertIn('photo_3x4', self.submission().documents)
+        await self.checked_upload('unt_certificate', model_reply('unt_certificate'), name='unt.pdf')
+        self.assertEqual(self.edit.call_args.kwargs['text'], '✅ «UNT certificate» meets the conditions.')
+        await self.checked_upload('photo_3x4', model_reply('portrait_photo'), photo=True)
+        self.assertIn('Meets the conditions: 2 of 9 required documents', self.last_text())
+        self.assertEqual(self.result('photo_3x4'), documents.READY)
         self.ai.assert_not_awaited()
+
+    async def test_only_the_result_is_kept_never_the_file(self):
+        await self.start_checklist()
+        await self.checked_upload('medical_075', model_reply('passport'), name='Ivanov Askar 075.pdf')
+        stored = self.stored_text()
+        self.assertIn('passport', stored)  # the result...
+        for secret in ('Ivanov', 'Askar', 'file-'):  # ...but not the file, its name or its Telegram id
+            self.assertNotIn(secret, stored)
 
     def choices(self):
         return [b.callback_data for row in self.edit.call_args.kwargs['reply_markup'].inline_keyboard for b in row]
 
-    async def test_ai_check_unavailable_saves_the_file_for_manual_review(self):
-        """When the AI check cannot be reached the file is saved at once, and the
-        admissions office checks it by hand; the student is not left waiting."""
+    async def test_ai_check_unavailable_offers_to_check_again(self):
         await self.start_checklist()
         await self.checked_upload('photo_3x4', TimeoutError('the model is overloaded'), photo=True)
         self.assertEqual(self.edit.call_args.kwargs['text'],
-                         '✅ «Photo 3×4 cm» is received. The admissions office will check it.')
-        self.assertIsNone(self.edit.call_args.kwargs['reply_markup'])  # nothing to choose
-        self.assertIn('«Photo 3×4 cm» uploaded', self.last_text())
-        self.assertEqual(self.submission().documents['photo_3x4'].status, documents.UPLOADED)
+                         '⏳ The format of «Photo 3×4 cm» is fine, but the automatic check is not available right '
+                         'now, so its content is not checked yet. Try again in a minute.')
+        self.assertEqual(self.choices(), ['docs:recheck'])
+        self.assertIn('⏳ Photo 3×4 cm — format OK, content not checked yet', self.last_text())
+        self.assertEqual(self.result('photo_3x4'), documents.UNCHECKED)
+        self.assertIn('doc_unchecked', self.app.user_data[42])
+
+        with self.ai_check(model_reply('portrait_photo')) as model:
+            await self.tap('docs:recheck')
+        model.assert_called_once()
+        self.assertIsNone(self.edit_markup.call_args.kwargs['reply_markup'])  # the button is used up
+        self.assertEqual(self.edit.call_args.kwargs['text'], '✅ «Photo 3×4 cm» meets the conditions.')
+        self.assertEqual(self.result('photo_3x4'), documents.READY)
         self.assertNotIn('doc_unchecked', self.app.user_data[42])
 
-    async def test_an_old_check_again_button_does_nothing(self):
-        """Buttons from messages sent before this change are still in old chats."""
+        with self.ai_check(model_reply('portrait_photo')) as model:
+            await self.tap('docs:recheck')  # tapped twice: nothing is waiting now
+        model.assert_not_called()
+        self.assertIn('no longer waiting', self.answer.call_args.kwargs['text'])
+
+    async def test_a_late_or_old_check_again_button_does_nothing(self):
         await self.start_checklist()
-        for action in ('docs:recheck', 'docs:unchecked'):
+        await self.checked_upload('photo_3x4', TimeoutError('busy'), photo=True)
+        self.app.user_data[42]['doc_unchecked']['at'] -= documents_bot.UPLOAD_TTL + 1
+        for action in ('docs:recheck', 'docs:unchecked'):  # docs:unchecked: a button of the old flow
             with self.subTest(action=action):
-                with self.ai_check({'document_type': 'portrait_photo', 'readable': True, 'confidence': 'high'}) as model:
+                with self.ai_check(model_reply('portrait_photo')) as model:
                     await self.tap(action)
                 model.assert_not_called()
                 self.assertTrue(self.answer.call_args.kwargs['show_alert'])
                 self.assertIn('no longer waiting', self.answer.call_args.kwargs['text'])
-                self.assertNotIn('photo_3x4', self.submission().documents)
+                self.assertEqual(self.result('photo_3x4'), documents.UNCHECKED)
 
     async def test_missing_checklist_file_is_explained(self):
         self.link_portal()
@@ -848,9 +888,8 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('login_flow', self.app.user_data[42])
 
 
-
 class RedisFlowTests(FlowTests):
-    """Every flow above with the submissions in Redis, as on Vercel."""
+    """Every flow above with the results in Redis, as on Vercel."""
 
     async def asyncSetUp(self):
         await super().asyncSetUp()

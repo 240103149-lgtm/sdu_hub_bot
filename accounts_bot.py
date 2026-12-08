@@ -307,7 +307,7 @@ def register_accounts(app):
         "reset": bot.cmd_reset, "guide": bot.cmd_guide,
         "rooms": cmd_rooms, "room": cmd_rooms, "events": cmd_events,
         "unlink": grade.cmd_unlink, "unlink_moodle": deadline.cmd_unlink_moodle,
-        "review": docs.cmd_review, "account": cmd_account, "test": cmd_test,
+        "account": cmd_account, "test": cmd_test,
     }
     app.add_handler(ConversationHandler(
         entry_points=[

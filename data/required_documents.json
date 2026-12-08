@@ -1,7 +1,7 @@
 {
-  "about": "US8 Document Submission: the enrollment documents a new bachelor student submits. Copied from the official SDU admission page; when the admissions office changes the list, edit only this file (the bot re-reads it automatically).",
+  "about": "US8: the enrollment documents a new bachelor student brings to the SDU Admissions Office, and the conditions the bot checks each file against (\"conditions\": yes/no questions for the AI check; \"note\": a reminder from the same page). Copied from the official SDU admission page; when the admissions office changes the list, edit only this file (the bot re-reads it automatically).",
   "source": "https://sdu.edu.kz/en/admission-3-2/",
-  "checked": "2026-10-18",
+  "checked": "2026-12-08",
   "max_file_mb": 10,
   "tracks": [
     {
@@ -24,7 +24,12 @@
         "ru": "Заявление о приёме (admissions.sdu.edu.kz)",
         "en": "Admission application form (admissions.sdu.edu.kz)"
       },
-      "short": {"kk": "Өтініш", "ru": "Заявление", "en": "Application"}
+      "short": {"kk": "Өтініш", "ru": "Заявление", "en": "Application"},
+      "note": {
+        "kk": "admissions.sdu.edu.kz сайтында толтырып, басып шығарыңыз.",
+        "ru": "Заполните на admissions.sdu.edu.kz и распечатайте.",
+        "en": "Fill it in on admissions.sdu.edu.kz and print it."
+      }
     },
     {
       "id": "school_certificate",
@@ -36,7 +41,18 @@
         "ru": "Аттестат с приложением",
         "en": "School certificate with transcript"
       },
-      "short": {"kk": "Аттестат", "ru": "Аттестат", "en": "School certificate"}
+      "short": {"kk": "Аттестат", "ru": "Аттестат", "en": "School certificate"},
+      "conditions": [
+        {
+          "id": "transcript",
+          "check": "A page with the list of school (or college) subjects and their grades - the transcript, 'приложение' / 'қосымша' - is visible in this file, not only the certificate's title page.",
+          "fail": {
+            "kk": "бағалар қосымшасы көрінбейді — аттестат пен қосымшасын бір PDF-ке біріктіріп жіберіңіз",
+            "ru": "не видно приложения с оценками — объедините аттестат и приложение в один PDF",
+            "en": "the transcript (the page with grades) is not visible — put the certificate and its transcript into one PDF"
+          }
+        }
+      ]
     },
     {
       "id": "unt_certificate",
@@ -68,7 +84,18 @@
         "ru": "Флюорография с заключением врача",
         "en": "Chest fluorography with physician's report"
       },
-      "short": {"kk": "Флюорография", "ru": "Флюорография", "en": "Fluorography"}
+      "short": {"kk": "Флюорография", "ru": "Флюорография", "en": "Fluorography"},
+      "conditions": [
+        {
+          "id": "report",
+          "check": "A physician's written conclusion or report about the chest fluorography / X-ray is visible in this file, not only the X-ray image itself.",
+          "fail": {
+            "kk": "дәрігердің қорытындысы көрінбейді — суретпен бірге қорытындысын да жіберіңіз",
+            "ru": "не видно заключения врача — отправьте снимок вместе с заключением",
+            "en": "the physician's report is not visible — send the image together with the report"
+          }
+        }
+      ]
     },
     {
       "id": "vaccination_063",
@@ -88,7 +115,12 @@
       "required": true,
       "formats": ["jpg", "png"],
       "name": {"kk": "Фотосурет 3×4 см", "ru": "Фото 3×4 см", "en": "Photo 3×4 cm"},
-      "short": {"kk": "Фото 3×4", "ru": "Фото 3×4", "en": "Photo 3×4"}
+      "short": {"kk": "Фото 3×4", "ru": "Фото 3×4", "en": "Photo 3×4"},
+      "note": {
+        "kk": "Комиссияға қағаз түрінде 6 дана керек.",
+        "ru": "Для комиссии нужно 6 бумажных фото.",
+        "en": "The Admissions Office needs 6 printed copies."
+      }
     },
     {
       "id": "student_fee_receipt",
@@ -100,7 +132,12 @@
         "ru": "Квитанция об оплате студенческого взноса",
         "en": "Student fee payment receipt"
       },
-      "short": {"kk": "Алым түбіртегі", "ru": "Взнос (квитанция)", "en": "Student fee"}
+      "short": {"kk": "Алым түбіртегі", "ru": "Взнос (квитанция)", "en": "Student fee"},
+      "note": {
+        "kk": "60 000 ₸, 4 жылға бір рет төленеді; грант иегерлері де төлейді.",
+        "ru": "60 000 ₸, платится один раз за все 4 года; обладатели гранта тоже платят.",
+        "en": "60,000 ₸, paid once for all 4 years; grant holders pay it too."
+      }
     },
     {
       "id": "grant_certificate",
@@ -124,7 +161,12 @@
         "ru": "Квитанция об оплате обучения за первый семестр",
         "en": "First-semester tuition payment receipt"
       },
-      "short": {"kk": "1-семестр төлемі", "ru": "Оплата 1 семестра", "en": "Tuition receipt"}
+      "short": {"kk": "1-семестр төлемі", "ru": "Оплата 1 семестра", "en": "Tuition receipt"},
+      "note": {
+        "kk": "Бірінші семестр үшін — жылдық оқу ақысының кемінде 50%.",
+        "ru": "За первый семестр — не меньше 50% годовой стоимости обучения.",
+        "en": "For the first semester: at least 50% of the annual tuition fee."
+      }
     },
     {
       "id": "english_certificate",
@@ -137,7 +179,18 @@
         "en": "IELTS or SDU Language School certificate"
       },
       "short": {"kk": "IELTS / SDU LS", "ru": "IELTS / SDU LS", "en": "IELTS / SDU LS"},
-      "when": {"kk": "бар болса", "ru": "при наличии", "en": "if you have one"}
+      "when": {"kk": "бар болса", "ru": "при наличии", "en": "if you have one"},
+      "conditions": [
+        {
+          "id": "level",
+          "check": "If this is an IELTS report: the overall band is 5.5 or higher AND every band (listening, reading, writing, speaking) is 5.0 or higher. If this is an SDU Language School certificate: the level is B1 or higher. For any other kind of file, answer true.",
+          "fail": {
+            "kk": "деңгей жеткіліксіз: IELTS жалпы 5.5 әрі әр бөлімі кемінде 5.0, не SDU Language School B1 керек",
+            "ru": "уровень ниже нужного: IELTS от 5.5 в целом и от 5.0 по каждой части или SDU Language School от B1",
+            "en": "the level is too low: IELTS 5.5 overall with at least 5.0 in each band, or SDU Language School B1"
+          }
+        }
+      ]
     },
     {
       "id": "pedagogical_exam",

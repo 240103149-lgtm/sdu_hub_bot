@@ -99,8 +99,7 @@ COMMAND_LABELS: dict[str, list[tuple[str, str]]] = {
 # Bump when COMMAND_ORDER changes. A chat menu saved by Telegram (set when the
 # student picked a language) overrides the default menu, so each private chat
 # gets its menu set again once, on its next update (refresh_chat_menu).
-MENU_VERSION = 3
-REVIEW_LABEL: dict[str, str] = {lang: labels["review"] for lang, labels in i18n.by_lang("commands").items()}
+MENU_VERSION = 4  # 4: /review is gone with the documents review flow
 ADMIN_LABEL: dict[str, str] = {lang: labels["admin"] for lang, labels in i18n.by_lang("commands").items()}
 TEST_LABEL: dict[str, str] = {lang: labels["test"] for lang, labels in i18n.by_lang("commands").items()}
 
@@ -110,17 +109,13 @@ def text(key: str, lang: str) -> str:
 
 
 def command_menu(lang: str, user_id: int | None = None) -> list[BotCommand]:
-    """The "/" menu for one chat: the five commands, plus /review for the
-    admissions staff (DOCUMENTS_REVIEWER_IDS), /admin for the SDU Hub
+    """The "/" menu for one chat: the five commands, plus /admin for the SDU Hub
     administrators (ADMIN_IDS) and /test for the test account (TEST_TELEGRAM_IDS)."""
-    from documents_bot import reviewer_ids
     from help_desk import admin_ids
     from reminder_demo import is_tester
 
     lang = core.normalize_lang(lang)
     commands = [BotCommand(name, label) for name, label in COMMAND_LABELS[lang]]
-    if user_id is not None and user_id in reviewer_ids():
-        commands.insert(-1, BotCommand("review", REVIEW_LABEL[lang]))
     if user_id is not None and user_id in admin_ids():
         commands.insert(-1, BotCommand("admin", ADMIN_LABEL[lang]))
     if is_tester(user_id):
@@ -818,18 +813,17 @@ async def _post_init(app: Application) -> None:
 
     notifications.install(app)
     await app.bot.set_my_commands(command_menu("en"))
-    from documents_bot import reviewer_ids
     from help_desk import admin_ids
 
-    for reviewer in sorted(reviewer_ids() | admin_ids()):
-        # Staff also see /review or /admin. Someone who never opened the bot cannot
+    for admin in sorted(admin_ids()):
+        # Administrators also see /admin. Someone who never opened the bot cannot
         # get a chat menu yet; the command still works when typed.
         try:
             await app.bot.set_my_commands(
-                command_menu("en", reviewer), scope=BotCommandScopeChat(chat_id=reviewer)
+                command_menu("en", admin), scope=BotCommandScopeChat(chat_id=admin)
             )
         except TelegramError as exc:
-            print(f"[bot] could not set the staff menu for {reviewer}: {exc}")
+            print(f"[bot] could not set the staff menu for {admin}: {exc}")
     await _set_mini_app_button(app)
     for lang in ("kk", "ru"):
         # Remove old locale-based menus so Telegram locale does not override English.

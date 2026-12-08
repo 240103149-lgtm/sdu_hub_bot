@@ -1,28 +1,36 @@
-"""US8: the AI checks WHAT an uploaded enrollment document is.
+"""US8: the AI checks that an uploaded file meets the conditions of the
+document it was sent for.
 
 documents.check_file() only knows the format and the size, so a class
-timetable saved as PDF used to pass as a "UNT certificate". Now every file
-that passes those checks is also shown to a vision model (Gemini) and sorted
-into one document type; the bot compares that type with the requested one:
+timetable saved as PDF used to pass as a "UNT certificate". Every file that
+passes those checks is also shown to a vision model (Gemini). It sorts the
+file into one document type and answers the yes/no questions of the official
+list (is the transcript there, is there a physician's report...); the bot
+compares that with the requested document:
 
-    verdict = check(data, "application/pdf", requested_doc)
-    verdict.outcome    "ok" | "wrong" | "unclear" | "unavailable" | "off"
+    verdict = check(data, "application/pdf", requested_doc, catalog)
+    verdict.outcome    "ok" | "unmet" | "wrong" | "unclear" | "unavailable" | "off"
 
-    requested UNT certificate + UNT certificate .......... ok      (saved)
-    requested UNT certificate + timetable / passport ..... wrong   (not saved)
-    blurred, dark or cut-off photo ....................... unclear (send a clearer one)
-    the AI could not be reached .......................... unavailable (not saved yet: the
-                                                            student checks it again or sends
-                                                            it to be checked by hand)
+    requested UNT certificate + UNT certificate .......... ok      meets the conditions
+    school certificate without its transcript page ....... unmet   verdict.unmet names what is missing
+    requested UNT certificate + timetable / passport ..... wrong   "it looks like ..."
+    blurred, dark or cut-off photo ....................... unclear send a clearer one
+    the AI could not be reached .......................... unavailable  the format only: check again
+    no Gemini key or DOCUMENT_CHECK=off .................. off     the format only
+
+Whether a document is genuine is not decided here: students bring the
+originals to the Admissions Office, which checks that.
 
 The model is NOT told which document was requested, so it cannot lean towards
-the expected answer: it only names what it sees.
+the expected answer: every request asks the same question, with the yes/no
+questions of every document.
 
-Privacy: the model is asked only for the TYPE. Its reply is limited by a JSON
-schema to a type label, readable yes/no and a confidence - there is no field
-in which a name, a passport or IIN number, a date of birth or any other text
-from the file could come back. The file's bytes stay in memory for this one
-call; nothing is written to disk, and the log holds only the labels.
+Privacy: the model may look at the content to answer the yes/no questions,
+but its reply is limited by a JSON schema to a type label, booleans and a
+confidence - there is no field in which a name, a passport or IIN number, a
+date of birth, a score or any other text from the file could come back. The
+file's bytes stay in memory for this one call; nothing is written to disk,
+and the log holds only the labels.
 """
 from __future__ import annotations
 
@@ -80,8 +88,8 @@ ATTEMPT_SECONDS = 10  # one request: an overloaded model is left for the next on
 ROUNDS = 2            # times through the list of models
 
 SYSTEM = (
-    "You sort files that students upload to a university admissions checklist by DOCUMENT TYPE. "
-    "Look at the layout, the headings and the kind of document only. "
+    "You check files that students upload to a university admissions checklist. Name the DOCUMENT "
+    "TYPE from the layout, the headings and the kind of document, and answer the yes/no questions. "
     "PRIVACY RULE: never read out, copy, summarize or return any text or personal data from the "
     "file - no names, ID, passport or IIN numbers, dates of birth, addresses, scores or amounts. "
     "Reply only with the JSON fields asked for."
@@ -90,8 +98,9 @@ SYSTEM = (
 
 @dataclass(frozen=True)
 class Verdict:
-    outcome: str            # ok | wrong | unclear | unavailable | off
+    outcome: str            # ok | unmet | wrong | unclear | unavailable | off
     detected: str | None = None  # the model's label, for the "it looks like ..." message
+    unmet: tuple[str, ...] = ()  # ids of the requested document's conditions that are not met
 
 
 def label_for(doc_id: str) -> str:
@@ -111,26 +120,49 @@ def _describe(label: str, catalog: documents.Catalog) -> str:
     return doc.label("en") if doc else label.replace("_", " ")
 
 
+def question_key(doc: documents.DocType, condition: documents.Condition) -> str:
+    return f"{doc.id}__{condition.id}"
+
+
+def questions(catalog: documents.Catalog) -> list[tuple[str, str]]:
+    """(key, question) for every condition of every document, in catalog order."""
+    return [(question_key(doc, cond), cond.check) for doc in catalog.documents for cond in doc.conditions]
+
+
 def schema(catalog: documents.Catalog) -> dict:
-    """The only reply the model may give: enums and a boolean, no free text."""
-    return {
-        "type": "object",
-        "properties": {
-            "document_type": {"type": "string", "enum": labels(catalog)},
-            "readable": {"type": "boolean"},
-            "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
-        },
-        "required": ["document_type", "readable", "confidence"],
+    """The only reply the model may give: enums and booleans, no free text."""
+    properties = {
+        "document_type": {"type": "string", "enum": labels(catalog)},
+        "readable": {"type": "boolean"},
+        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
     }
+    required = ["document_type", "readable", "confidence"]
+    keys = [key for key, _ in questions(catalog)]
+    if keys:
+        properties["conditions"] = {
+            "type": "object",
+            "properties": {key: {"type": "boolean"} for key in keys},
+            "required": keys,
+        }
+        required.append("conditions")
+    return {"type": "object", "properties": properties, "required": required}
 
 
 def prompt(catalog: documents.Catalog) -> str:
     kinds = "\n".join(f"- {label}: {_describe(label, catalog)}" for label in labels(catalog))
-    return (
+    text = (
         f"Document types:\n{kinds}\n\n"
         "Which ONE type is this file? Set readable to false when the file is too blurred, dark, "
         "small or cut off to tell what it is. Use confidence low when you are unsure."
     )
+    asked = questions(catalog)
+    if asked:
+        lines = "\n".join(f"- {key}: {question}" for key, question in asked)
+        text += (
+            "\n\nQuestions about this file, whatever its type: in conditions, answer every one with "
+            f"true (yes, it is so in this file) or false (no, or you cannot see it).\n{lines}"
+        )
+    return text
 
 
 # ------------------------------------------------------------- the model ----
@@ -205,6 +237,8 @@ def classify(data: bytes, mime_type: str, catalog: documents.Catalog) -> dict:
                 result = json.loads(response.text or "")
                 if not isinstance(result, dict) or result.get("document_type") not in labels(catalog):
                     raise ValueError("the reply is not one of the document types")
+                if questions(catalog) and not isinstance(result.get("conditions"), dict):
+                    raise ValueError("the reply has no answers to the questions")
                 return result
             except Exception as exc:  # noqa: BLE001 - only the error type is logged, never content
                 last = exc
@@ -221,7 +255,12 @@ def decide(requested: documents.DocType, result: dict) -> Verdict:
     readable = bool(result.get("readable"))
     confidence = result.get("confidence")
     if detected == label_for(requested.id):
-        return Verdict("ok" if readable else "unclear", detected)
+        if not readable:
+            return Verdict("unclear", detected)
+        answers = result.get("conditions") or {}
+        unmet = tuple(cond.id for cond in requested.conditions
+                      if answers.get(question_key(requested, cond)) is not True)
+        return Verdict("unmet", detected, unmet) if unmet else Verdict("ok", detected)
     if detected == "not_a_document" and confidence != "low":
         return Verdict("wrong", detected)
     if not readable or confidence == "low":
@@ -236,7 +275,7 @@ def check(data: bytes, mime_type: str, requested: documents.DocType, catalog: do
     started = time.monotonic()
     try:
         result = classify(data, mime_type, catalog)
-    except Exception:  # noqa: BLE001 - the student checks it again or sends it to be checked by hand
+    except Exception:  # noqa: BLE001 - the format is still checked; the student can check it again
         print(f"[documents] AI check unavailable for {requested.id} after {time.monotonic() - started:.1f}s")
         return Verdict("unavailable")
     verdict = decide(requested, result)
@@ -244,6 +283,7 @@ def check(data: bytes, mime_type: str, requested: documents.DocType, catalog: do
     print(
         f"[documents] AI check: requested={requested.id} detected={result.get('document_type')} "
         f"readable={result.get('readable')} confidence={result.get('confidence')} -> {verdict.outcome} "
+        f"{'unmet=' + ','.join(verdict.unmet) + ' ' if verdict.unmet else ''}"
         f"({time.monotonic() - started:.1f}s)"
     )
     return verdict

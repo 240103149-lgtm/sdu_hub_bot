@@ -448,13 +448,15 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         await self.update('ok')
         self.assertEqual(self.app.user_data[42]['lang'], 'kk')
 
-    async def test_reviewers_also_get_review_in_their_menu(self):
-        with patch.dict(os.environ, {'DOCUMENTS_REVIEWER_IDS': '777'}):
+    async def test_review_is_gone_from_every_menu(self):
+        """The documents review flow was removed: an old DOCUMENTS_REVIEWER_IDS adds nothing."""
+        with patch.dict(os.environ, {'DOCUMENTS_REVIEWER_IDS': '777', 'ADMIN_IDS': ''}):
+            self.set_commands.reset_mock()
             await telegram_bot._post_init(self.app)
-            staff = self.set_commands.call_args
-            self.assertEqual(staff.kwargs['scope'].chat_id, 777)
-            self.assertEqual([c.command for c in staff.args[0]], ['start', 'account', 'notify', 'lang', 'review', 'help'])
-            self.assertNotIn('review', [c.command for c in telegram_bot.command_menu('en', 42)])
+            scopes = [c.kwargs.get('scope') for c in self.set_commands.call_args_list]
+            self.assertNotIn(777, [getattr(scope, 'chat_id', None) for scope in scopes])
+            self.assertEqual([c.command for c in telegram_bot.command_menu('en', 777)],
+                             ['start', 'account', 'notify', 'lang', 'help'])
 
     async def test_account_shows_both_accounts_and_unlinks_from_a_button(self):
         await self.update('/account')

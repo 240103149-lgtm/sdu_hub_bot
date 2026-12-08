@@ -166,30 +166,33 @@ else:
     note("режим: polling", "ботты қосу:  python bot.py")
 
 # 7. ------------------------------------------------------- documents (US8) --
-section("7. Құжат тапсыру (US8)")
+section("7. Құжаттарды тексеру (US8)")
+import doc_check  # noqa: E402
 import documents  # noqa: E402
 
 try:
     catalog = documents.load_catalog()
     report(True, "құжаттар тізімі жүктелді",
-           " · ".join(f"{track}: {len(catalog.required(track))} міндетті" for track in catalog.tracks))
+           " · ".join(f"{track}: {len(catalog.required(track))} міндетті" for track in catalog.tracks)
+           + f" · AI сұрақтары: {len(doc_check.questions(catalog))}")
 except documents.CatalogError as exc:
     report(False, "құжаттар тізімі жүктелді", str(exc))
 try:
     db = documents.store()
     db.get("selftest")
     in_redis = isinstance(db, documents.RedisDocumentStore)
-    report(True, "құжаттар базасы ашылды: " + ("Redis (бот күйімен бірге)" if in_redis else str(documents.DB_PATH)))
+    report(True, "тексеру нәтижелерінің базасы ашылды: " + ("Redis (бот күйімен бірге)" if in_redis else str(documents.DB_PATH)))
     if os.getenv("VERCEL") and not in_redis:
-        note("Vercel-де құжаттар /tmp-та", "Redis қосылмаған: тапсырылған құжаттар әр cold start-та жоғалады")
+        note("Vercel-де нәтижелер /tmp-та", "Redis қосылмаған: тексеру нәтижелері әр cold start-та жоғалады")
 except Exception as exc:  # noqa: BLE001
-    report(False, "құжаттар базасы ашылды", repr(exc))
-reviewers = os.getenv("DOCUMENTS_REVIEWER_IDS", "").strip()
-if reviewers:
-    note(f"қабылдау комиссиясы: {reviewers}")
+    report(False, "тексеру нәтижелерінің базасы ашылды", repr(exc))
+if doc_check.enabled():
+    note("AI құжат тексеруі қосулы", "файлдың түрі мен ресми тізімдегі шарттары тексеріледі")
 else:
-    note("қабылдау комиссиясы көрсетілмеген",
-         "DOCUMENTS_REVIEWER_IDS бос: тапсырылған құжаттар «тексерілуде» күйінде қалады")
+    note("AI құжат тексеруі өшірулі", "GEMINI_API_KEY жоқ немесе DOCUMENT_CHECK=off: тек формат пен өлшем тексеріледі")
+if os.getenv("DOCUMENTS_REVIEWER_IDS", "").strip():
+    note("DOCUMENTS_REVIEWER_IDS енді қолданылмайды",
+         "комиссияға жіберу алынып тасталды: бұл айнымалыны .env-тен өшіруге болады")
 
 # 8. ------------------------------------------ teaching days (class reminders) --
 section("8. Сабақ күндері (сабақ ескертулері)")

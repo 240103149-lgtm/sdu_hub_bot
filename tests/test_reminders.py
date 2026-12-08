@@ -334,7 +334,7 @@ class ReminderRoutingTests(BotHarness):
         self.assertIn('/notify', self.last_text())
         commands = self.app.bot.set_my_commands.call_args.args[0]
         self.assertIn('notify', [cmd.command for cmd in commands])
-        self.assertEqual(self.app.user_data[42]['menu_version'], 3)
+        self.assertEqual(self.app.user_data[42]['menu_version'], 4)
 
     async def test_notify_moodle_link_returns_to_settings_and_checks_saved_preference(self):
         await self.text('/notify')

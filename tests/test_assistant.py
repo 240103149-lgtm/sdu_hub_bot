@@ -623,7 +623,7 @@ class AssistantBotTests(BotHarness):
         card = self.last_text()
         self.assertIn('UNT certificate', card)
         self.assertIn('https://sdu.edu.kz/en/admission-3-2/', card)
-        self.assertEqual(self.last_buttons(), [[('📄 Submit documents', 'menu:documents')]])
+        self.assertEqual(self.last_buttons(), [[('📄 Check documents', 'menu:documents')]])
 
     async def test_canteen_total_is_a_bill_from_the_code(self):
         self.script(call('canteen_order_total', items=[{'name': 'Beef shawarma', 'quantity': 2}, {'name': 'Ayran'}]),

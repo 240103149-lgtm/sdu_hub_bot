@@ -16,7 +16,7 @@ The tools reuse the existing feature code - nothing is rebuilt here:
     get_campus_events ....... events_bot (ℹ️ details buttons)
     get_announcements ....... announcements + announcements_bot (topic filters, alerts)
     get_registration_guide .. core.load_guide + the portal button
-    get_required_documents .. documents (official checklist) / documents_bot
+    get_required_documents .. documents (official checklist) / documents_bot (the student's check)
     sign_in ................. the shared sign-in conversation (accounts_bot)
 
 Personal data and signing in:
@@ -484,25 +484,26 @@ class TelegramToolbox:
             return assistant.ToolResult({"error": "the list of documents is unavailable"})
 
         student_id = documents_bot._student_id(self.context) if self.private else None
-        submission = documents.store().get(student_id) if student_id else None
-        if submission is not None and submission.track in catalog.tracks:
-            # The student's own checklist, with its upload buttons.
+        checklist = documents.store().get(student_id) if student_id else None
+        if checklist is not None and checklist.track in catalog.tracks:
+            # The student's own checklist, with a button per document to check it.
             text, markup = documents_bot._board(student_id, lang)
             self.cards.append(Card(text, markup))
-            missing = documents.missing_required(catalog, submission.track, submission.documents)
-            data = {"track": submission.track, "submission_status": submission.status, "documents": [
+            left = documents.not_ready(catalog, checklist)
+            data = {"track": checklist.track, "all_required_meet_the_conditions": not left, "documents": [
                 {"name": doc.label(lang), "required": doc.required,
-                 "status": submission.documents[doc.id].status if doc.id in submission.documents else "missing"}
-                for doc in catalog.for_track(submission.track)
-            ]}
-            names = ", ".join(doc.label("en") for doc in missing) or "none"
-            return assistant.ToolResult(data, summary=f"[shown: the student's document checklist; missing: {names}]")
+                 "check": checklist.checks[doc.id].result if doc.id in checklist.checks else "not checked yet"}
+                for doc in catalog.for_track(checklist.track)
+            ], "note": "The bot only checks the files against the official list; the student brings "
+                       "the originals and copies to the Admissions Office, which checks that they are genuine."}
+            names = ", ".join(doc.label("en") for doc in left) or "none"
+            return assistant.ToolResult(data, summary=f"[shown: the student's document check; not ready yet: {names}]")
 
         track = args.get("track")
         tracks = [track] if track in catalog.tracks else list(catalog.tracks)
         markup = None
-        if self.private:  # the button opens the submission (it signs the student in first if needed)
-            markup = InlineKeyboardMarkup([[InlineKeyboardButton(t("btn_submit_docs", lang), callback_data="menu:documents")]])
+        if self.private:  # the button opens the check (it signs the student in first if needed)
+            markup = InlineKeyboardMarkup([[InlineKeyboardButton(t("btn_check_docs", lang), callback_data="menu:documents")]])
         self.cards.append(Card(_documents_text(catalog, tracks, lang), markup))
         data = {"source": catalog.source, "checked": catalog.checked, "max_file_mb": catalog.max_bytes // (1024 * 1024),
                 "tracks": {tr: {

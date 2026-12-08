@@ -332,7 +332,7 @@ class OnVercelTests(BotHarness):
         with patch.dict(os.environ, {'TEST_TELEGRAM_IDS': ''}):
             await self.text('/start')
             self.assertNotIn('test', menu())
-            self.assertEqual(self.app.user_data[42]['menu_version'], 3)
+            self.assertEqual(self.app.user_data[42]['menu_version'], 4)
         await self.text('/start')  # the ID was added in Vercel
         self.assertIn('test', menu())
         calls = self.app.bot.set_my_commands.await_count
