@@ -200,6 +200,9 @@ def _models() -> list[str]:
 
 PROBE_EVERY = 120     # seconds a probe result is reused (the health page may be opened often)
 PROBE_SECONDS = 25    # all probe requests together
+# Also probed (not used by the check) to see which other models this key can use.
+PROBE_CANDIDATES = ("gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview",
+                    "gemini-2.5-flash", "gemini-2.5-flash-lite")
 _probe: tuple[float, dict] | None = None
 
 
@@ -223,7 +226,7 @@ def probe() -> dict:
         from google.genai import types
 
         deadline = now + PROBE_SECONDS
-        for model in _models():
+        for model in dict.fromkeys([*_models(), *PROBE_CANDIDATES]):
             remaining = deadline - time.monotonic()
             if remaining < 2:
                 status["models"][model] = {"ok": False, "error": "skipped: no time left"}
