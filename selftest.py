@@ -176,8 +176,12 @@ try:
 except documents.CatalogError as exc:
     report(False, "құжаттар тізімі жүктелді", str(exc))
 try:
-    documents.store().get("selftest")
-    report(True, f"құжаттар базасы ашылды: {documents.DB_PATH}")
+    db = documents.store()
+    db.get("selftest")
+    in_redis = isinstance(db, documents.RedisDocumentStore)
+    report(True, "құжаттар базасы ашылды: " + ("Redis (бот күйімен бірге)" if in_redis else str(documents.DB_PATH)))
+    if os.getenv("VERCEL") and not in_redis:
+        note("Vercel-де құжаттар /tmp-та", "Redis қосылмаған: тапсырылған құжаттар әр cold start-та жоғалады")
 except Exception as exc:  # noqa: BLE001
     report(False, "құжаттар базасы ашылды", repr(exc))
 reviewers = os.getenv("DOCUMENTS_REVIEWER_IDS", "").strip()
@@ -186,6 +190,23 @@ if reviewers:
 else:
     note("қабылдау комиссиясы көрсетілмеген",
          "DOCUMENTS_REVIEWER_IDS бос: тапсырылған құжаттар «тексерілуде» күйінде қалады")
+
+# 8. ------------------------------------------ teaching days (class reminders) --
+section("8. Сабақ күндері (сабақ ескертулері)")
+import student_schedule  # noqa: E402
+from datetime import date  # noqa: E402
+
+try:
+    last = student_schedule.last_teaching_day()
+    days_left = (last - date.today()).days if last else -1
+    report(days_left >= 0, f"академиялық күнтізбе {last:%d.%m.%Y} дейін бар" if last else "академиялық күнтізбе бар",
+           "" if days_left >= 0 else "data/teaching_terms.json ішіне келесі семестрді қосыңыз: "
+                                     "онсыз сабақ ескертулері келмейді")
+    if 0 <= days_left < 30:
+        note("академиялық күнтізбе жақында бітеді",
+             "data/teaching_terms.json ішіне келесі семестрдің сабақ күндерін қосыңыз")
+except (OSError, ValueError, KeyError) as exc:
+    report(False, "академиялық күнтізбе оқылды", repr(exc))
 
 # ------------------------------------------------------------------- total --
 failed = [title for passed, title in results if not passed]

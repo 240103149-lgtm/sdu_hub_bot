@@ -1,6 +1,8 @@
 # Vercel keeps no process running between requests, so nothing there can wait
-# for "15 minutes before class". Every 5 minutes this wakes the bot's reminder
-# check (POST /api/cron/reminders). See README, "Ескертулер Vercel-де".
+# for "15 minutes before class". This wakes the bot's reminder check (POST
+# /api/cron/reminders). GitHub runs it only every few hours, so the minute-by-
+# minute trigger is cron-job.org; this stays as a backup. See README,
+# "Ескертулер Vercel-де".
 #
 # Until Redis (Vercel -> Storage -> Upstash for Redis) is connected, the site
 # answers "skipped" and nothing is sent. Optional: set the same random

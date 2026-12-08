@@ -382,9 +382,11 @@ async def telegram_webhook(
 async def reminders_cron(authorization: str | None = Header(default=None)):
     """Run one reminder check (US14/US15) on a host without a minute timer.
 
-    Vercel keeps no process alive, so .github/workflows/reminders.yml calls
-    this every 5 minutes (any other scheduler can too). It needs the durable
-    bot state in Redis (bot_store); until that exists it answers "skipped".
+    Vercel keeps no process alive, so an outside scheduler calls this: every
+    minute from cron-job.org (README, "Ескертулер Vercel-де"), and as a backup
+    .github/workflows/reminders.yml, which GitHub runs only every few hours.
+    It needs the durable bot state in Redis (bot_store); until that exists it
+    answers "skipped".
     When CRON_SECRET is set, the caller must send "Authorization: Bearer
     <CRON_SECRET>". A call within 50 seconds of the last one does nothing, and
     the answer holds counts only, never student data.
