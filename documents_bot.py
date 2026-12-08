@@ -162,7 +162,7 @@ def guarded(handler):
             return await handler(update, context)
         except documents.CatalogError as exc:
             key, detail = "catalog_missing", exc
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, documents.StorageError) as exc:
             key, detail = "storage_error", repr(exc)
         print(f"[documents] {detail}")
         if update.callback_query:

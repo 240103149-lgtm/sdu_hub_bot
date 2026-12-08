@@ -11,19 +11,23 @@ os.environ.setdefault('GEMINI_MODEL', 'offline-test-model')
 os.environ.setdefault('TELEGRAM_BOT_TOKEN', '123456:offline-test-token')
 
 import contextlib
+import json
 from datetime import datetime, timezone
 from pathlib import Path
+import sys
 import tempfile
 import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from google.genai import errors
 from telegram import Chat, Message, Update, User
 from telegram.ext import ExtBot
 
 import assistant
+import bot_store
 import core
 import doc_check
 import documents
@@ -290,6 +294,119 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(LookupError):
             self.db.save(self.catalog, 'nobody', 1, 'unt_certificate', kind='document', file_id='x',
                          file_name='x.pdf', mime_type='application/pdf', file_size=1)
+
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_durable_reminders import FakeRedis  # noqa: E402
+
+
+class DocumentRedis(FakeRedis):
+    """FakeRedis plus what RedisDocumentStore uses: hashes and its one script."""
+
+    def __init__(self):
+        super().__init__()
+        self.hashes = {}
+        self.meanwhile = None  # runs once just before the next write: another instance writing
+
+    def run(self, command):
+        name, *args = command
+        name = name.upper()
+        if name == 'EVAL':
+            self.commands.append(name)
+            script, keys, record, review, owner, *argv = args
+            assert script == documents.CAS_SCRIPT and keys == '3'
+            if self.meanwhile:
+                meanwhile, self.meanwhile = self.meanwhile, None
+                meanwhile()
+            if (self.values.get(record) or '') != argv[0]:
+                return 0
+            self.values[record] = argv[1]
+            added = int(argv[3])
+            for doc_id in argv[4:4 + added]:
+                self.sets.setdefault(review, set()).add(doc_id)
+                self.hashes.setdefault(owner, {})[doc_id] = argv[2]
+            for doc_id in argv[4 + added:]:
+                self.sets.setdefault(review, set()).discard(doc_id)
+                self.hashes.setdefault(owner, {}).pop(doc_id, None)
+            return 1
+        if name == 'HGET':
+            self.commands.append(name)
+            return self.hashes.get(args[0], {}).get(args[1])
+        if name == 'HMGET':
+            self.commands.append(name)
+            return [self.hashes.get(args[0], {}).get(field) for field in args[1:]]
+        return super().run(command)
+
+    def documents_store(self, secret='offline-documents-secret'):
+        return documents.RedisDocumentStore('https://redis.test', 'test-token', bot_store._cipher(), secret,
+                                            transport=httpx.MockTransport(self.handler))
+
+
+class RedisStoreTests(StoreTests):
+    """The same procedures in Redis, where Vercel keeps them (/tmp is wiped)."""
+
+    def setUp(self):
+        super().setUp()
+        self.redis = DocumentRedis()
+        self.db = self.redis.documents_store()
+
+    def test_a_cold_start_keeps_every_submission(self):
+        self.db.start(self.catalog, '240103149', 42, 'grant')
+        for doc in GRANT_REQUIRED:
+            self.save(doc)
+        self.db.submit(self.catalog, '240103149', 42)
+        fresh = self.redis.documents_store()  # a new instance: nothing in memory
+        self.assertEqual(fresh.get('240103149').status, documents.UNDER_REVIEW)
+        self.assertEqual(len(fresh.pending_reviews()), 9)
+        self.assertEqual(fresh.pending_reviews(limit=2)[0][1], 'grant')
+
+    def test_records_are_encrypted_and_keyed_without_the_number(self):
+        self.db.start(self.catalog, '240103149', 42, 'grant')
+        self.save('unt_certificate', 'Ivanov passport.pdf')
+        stored = json.dumps([self.redis.values, self.redis.hashes], ensure_ascii=False)
+        for plain in ('240103149', 'Ivanov', 'unt_certificate', 'f-unt_certificate'):
+            self.assertNotIn(plain, stored)
+        other = self.redis.documents_store(secret='another-secret')
+        self.assertIsNone(other.get('240103149'))  # the key depends on the secret
+
+    def test_two_writers_at_once_lose_nothing(self):
+        self.db.start(self.catalog, '240103149', 42, 'grant')
+        for doc in GRANT_REQUIRED:
+            self.save(doc)
+        sent = {d.doc_type: d for d in self.db.submit(self.catalog, '240103149', 42).sent}
+        other = self.redis.documents_store()
+        # While the admissions office verifies one file, the student uploads another.
+        self.redis.meanwhile = lambda: other.save(
+            self.catalog, '240103149', 42, 'fluorography', kind='document', file_id='f-new',
+            file_name='new.pdf', mime_type='application/pdf', file_size=1)
+        result = self.db.review(self.catalog, sent['unt_certificate'].id, verified=True, reviewer='staff')
+        self.assertEqual(result.document.status, documents.VERIFIED)
+        current = self.db.get('240103149').documents
+        self.assertEqual(current['unt_certificate'].status, documents.VERIFIED)
+        self.assertEqual(current['fluorography'].file_id, 'f-new')  # the upload survived
+        pending = {doc.doc_type for doc, _ in self.db.pending_reviews()}
+        self.assertNotIn('unt_certificate', pending)
+        self.assertNotIn('fluorography', pending)  # replaced: no longer waiting for review
+        self.assertEqual(len(pending), 7)
+
+    def test_redis_down_is_a_storage_error(self):
+        self.redis.down = True
+        with self.assertRaises(documents.StorageError):
+            self.db.get('240103149')
+
+    def test_redis_is_used_when_it_is_set_up(self):
+        clean = {name: '' for pair in bot_store.ENV_PAIRS for name in pair}
+        with tempfile.TemporaryDirectory() as temp, patch.dict(documents._stores, clear=True), \
+                patch.object(documents, 'DB_PATH', Path(temp) / 'documents.db'):
+            with patch.dict(os.environ, {**clean, 'DOCUMENTS_DB_PATH': ''}):
+                self.assertIsInstance(documents.store(), documents.DocumentStore)
+            with patch.dict(os.environ, {**clean, 'DOCUMENTS_DB_PATH': '', 'KV_REST_API_URL': 'https://kv.test',
+                                         'KV_REST_API_TOKEN': 't'}):
+                self.assertIsInstance(documents.store(), documents.RedisDocumentStore)
+                self.assertIs(documents.store(), documents.store())
+            with patch.dict(os.environ, {**clean, 'DOCUMENTS_DB_PATH': str(Path(temp) / 'x.db'),
+                                         'KV_REST_API_URL': 'https://kv.test', 'KV_REST_API_TOKEN': 't'}):
+                self.assertIsInstance(documents.store(), documents.DocumentStore)  # an explicit file wins
 
 
 class FakePortalLogin:
@@ -729,6 +846,24 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
             await self.text('/documents')
         self.assertIn('has not been published yet', self.last_text())
         self.assertNotIn('login_flow', self.app.user_data[42])
+
+
+
+class RedisFlowTests(FlowTests):
+    """Every flow above with the submissions in Redis, as on Vercel."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.redis = DocumentRedis()
+        redis = patch.object(documents, '_redis_store', return_value=self.redis.documents_store())
+        self.patches.append(redis)
+        redis.start()
+
+    async def test_redis_down_is_explained_politely(self):
+        self.link_portal()
+        self.redis.down = True
+        await self.text('/documents')
+        self.assertIn(documents_bot.t('storage_error', 'en'), self.sent_texts())
 
 
 if __name__ == '__main__':

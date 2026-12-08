@@ -6,7 +6,7 @@ same rules later:
 
     catalog = load_catalog()      # data/required_documents.json
     problem = check_file(doc_type, file_name, mime_type, size, catalog.max_bytes)
-    db = store()                  # data/documents.db (SQLite)
+    db = store()                  # data/documents.db (SQLite), or Redis when set up
     db.start(...)  db.save(...)  db.submit(...)  db.review(...)
 
 The checklist is copied from the official SDU admission page (see "source"
@@ -17,8 +17,10 @@ Document Management System
 --------------------------
 The user story asks for the university's Document Management stored
 procedures. They are not available to this project yet, so DocumentStore keeps
-the same operations in a local SQLite database. Each public method runs as one
-transaction and stands for one procedure:
+the same operations in a local SQLite database, and RedisDocumentStore in the
+bot's Redis database (bot_store) when one is set up: on Vercel /tmp is wiped on
+every cold start, so SQLite there would lose the submissions. Each public
+method runs as one transaction and stands for one procedure:
 
     start()            choose / change the enrollment track
     save()             register an uploaded file
@@ -32,6 +34,9 @@ calls to its procedures; the bot does not change.
 """
 from __future__ import annotations
 
+import copy
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -41,13 +46,16 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
+
+import httpx
 
 BASE_DIR = Path(__file__).parent
 CATALOG_FILE = BASE_DIR / "data" / "required_documents.json"
 
-# Vercel can write only to /tmp, which is wiped between cold starts - the same
-# limitation as bot_state.pickle. Use a persistent host (or the real DMS) there.
+# Without a Redis database (see store()) the SQLite file is used. Vercel can
+# write only to /tmp, which is wiped between cold starts, so there the Redis
+# database (or the real DMS) is needed for submissions to last.
 DB_PATH = Path(
     os.getenv("DOCUMENTS_DB_PATH", "").strip()
     or (
@@ -565,11 +573,306 @@ class DocumentStore:
             return [(_document(row), row["submission_track"]) for row in rows]
 
 
-_stores: dict[Path, DocumentStore] = {}
+class StorageError(Exception):
+    """The Redis database could not be reached, or kept changing under us."""
 
 
-def store() -> DocumentStore:
-    """The database at DB_PATH, opened once per process."""
+# Compare-and-set of one student's record, with the index of files waiting for
+# review, in one atomic step. KEYS: the record, the review set, the owner hash.
+# ARGV: the record as it was read ('' = none), the new record, the record's key
+# digest, how many ids go to review, those ids, then the ids that leave review.
+CAS_SCRIPT = """
+if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2])
+local added = tonumber(ARGV[4])
+for i = 5, 4 + added do
+  redis.call('SADD', KEYS[2], ARGV[i])
+  redis.call('HSET', KEYS[3], ARGV[i], ARGV[3])
+end
+for i = 5 + added, #ARGV do
+  redis.call('SREM', KEYS[2], ARGV[i])
+  redis.call('HDEL', KEYS[3], ARGV[i])
+end
+return 1
+"""
+CAS_RETRIES = 5
+
+
+def _stored(row: dict) -> StoredDocument:
+    return StoredDocument(
+        id=int(row["id"]), student_id=row["student_id"], doc_type=row["doc_type"], kind=row["kind"],
+        file_id=row["file_id"], file_name=row.get("file_name") or "", mime_type=row.get("mime_type") or "",
+        file_size=row.get("file_size"), status=row["status"], reason=row.get("reason") or "",
+        reviewer=row.get("reviewer") or "", uploaded_at=row["uploaded_at"], reviewed_at=row.get("reviewed_at") or "",
+    )
+
+
+class RedisDocumentStore:
+    """The procedures of DocumentStore in the bot's Redis database (Upstash
+    REST, the same one bot_store uses), for serverless hosts:
+
+        sduhub:bot:documents:student:<HMAC(student number)>
+                              the submission and every file uploaded for it (the
+                              history, like the SQLite rows), Fernet-encrypted
+        sduhub:bot:documents:next_id   document ids, like AUTOINCREMENT
+        sduhub:bot:documents:review    ids of the files waiting for a decision
+        sduhub:bot:documents:owner     id -> the digest of whose record it is in
+
+    A procedure reads the student's record, changes it and writes it back only
+    if nobody changed it meanwhile (CAS_SCRIPT); otherwise it starts again, like
+    a retried transaction. The methods are synchronous like DocumentStore's.
+    """
+
+    def __init__(self, url: str, token: str, cipher, secret: str,
+                 transport: httpx.BaseTransport | None = None) -> None:
+        import bot_store
+
+        self.url, self.cipher, self.secret = url, cipher, secret
+        self.prefix = bot_store.PREFIX + "documents:"
+        self.client = httpx.Client(timeout=bot_store.TIMEOUT, transport=transport,
+                                   headers={"Authorization": f"Bearer {token}"})
+
+    # ---------------------------------------------------------- transport ----
+
+    def _command(self, *args: Any) -> Any:
+        for attempt in range(2):
+            try:
+                response = self.client.post(self.url, json=[str(arg) for arg in args])
+            except httpx.HTTPError as exc:
+                if attempt:
+                    raise StorageError(type(exc).__name__) from None
+                continue
+            if response.status_code >= 500 and not attempt:
+                continue
+            try:
+                payload = response.json()
+            except ValueError:
+                raise StorageError(f"HTTP {response.status_code}") from None
+            if response.status_code != 200 or not isinstance(payload, dict) or payload.get("error"):
+                raise StorageError(f"HTTP {response.status_code}")
+            return payload.get("result")
+        raise StorageError("unreachable")
+
+    def _digest(self, student_id: str) -> str:
+        return hmac.new(("SDU-Hub-documents-v1\0" + self.secret).encode(), str(student_id).encode(),
+                        hashlib.sha256).hexdigest()
+
+    def _record_key(self, digest: str) -> str:
+        return self.prefix + "student:" + digest
+
+    def _open(self, sealed: Any) -> dict | None:
+        if not sealed:
+            return None
+        from cryptography.fernet import InvalidToken
+
+        try:
+            record = json.loads(self.cipher.decrypt(str(sealed).encode()))
+        except (InvalidToken, ValueError) as exc:
+            # Never treat it as "no submission": that would overwrite the real one.
+            raise StorageError("a submission record could not be decrypted") from exc
+        return record if isinstance(record, dict) else None
+
+    def _seal(self, record: dict) -> str:
+        return self.cipher.encrypt(json.dumps(record, ensure_ascii=False, sort_keys=True).encode()).decode()
+
+    # ------------------------------------------------------------ records ----
+
+    @staticmethod
+    def _current(record: dict) -> dict[str, StoredDocument]:
+        newest: dict[str, dict] = {}
+        for row in sorted(record.get("documents", []), key=lambda row: row["id"]):
+            newest[row["doc_type"]] = row
+        return {doc_type: _stored(row) for doc_type, row in sorted(newest.items(), key=lambda item: item[1]["id"])}
+
+    def _submission(self, record: dict | None) -> Submission | None:
+        if record is None:
+            return None
+        return Submission(student_id=record["student_id"], chat_id=int(record["chat_id"]), track=record["track"],
+                          status=record["status"], submitted_at=record.get("submitted_at") or "",
+                          updated_at=record["updated_at"], documents=self._current(record))
+
+    def _refresh(self, record: dict, catalog: Catalog) -> str:
+        record["status"] = derive_status(catalog, record["track"], record.get("submitted_at"), self._current(record))
+        record["updated_at"] = now_iso()
+        return record["status"]
+
+    def _change(self, digest: str, change: Callable[[dict], Any]) -> Any:
+        """change({"record": a copy of the record, or None}) edits or replaces
+        holder["record"] (None: nothing to write) and returns the procedure's
+        result. The record is written back atomically, or, if someone else wrote
+        it meanwhile, the whole procedure runs again on their version."""
+        key = self._record_key(digest)
+        for _ in range(CAS_RETRIES):
+            sealed = self._command("GET", key)
+            before = self._open(sealed)
+            record = copy.deepcopy(before) if before is not None else None
+            holder = {"record": record}
+            result = change(holder)
+            record = holder["record"]
+            if record is None or record == before:
+                return result
+            was = {row["id"] for row in (before or {}).get("documents", []) if row["status"] == UNDER_REVIEW}
+            now = {row["id"] for row in record.get("documents", []) if row["status"] == UNDER_REVIEW}
+            added, removed = sorted(now - was), sorted(was - now)
+            written = self._command("EVAL", CAS_SCRIPT, 3, key, self.prefix + "review", self.prefix + "owner",
+                                    sealed or "", self._seal(record), digest, len(added), *added, *removed)
+            if int(written or 0) == 1:
+                return result
+        raise StorageError("the submission kept changing; try again")
+
+    # ---------------------------------------------- "stored procedures" ----
+
+    def get(self, student_id: str) -> Submission | None:
+        return self._submission(self._open(self._command("GET", self._record_key(self._digest(student_id)))))
+
+    def start(self, catalog: Catalog, student_id: str, chat_id: int, track: str) -> Submission:
+        """Create the submission, or switch its track (grant / paid)."""
+        if track not in catalog.tracks:
+            raise ValueError(f"unknown track {track!r}")
+
+        def change(holder):
+            record = holder["record"] or {"student_id": str(student_id), "status": DRAFT, "submitted_at": None,
+                                          "updated_at": now_iso(), "documents": []}
+            record.update(chat_id=int(chat_id), track=track)
+            self._refresh(record, catalog)
+            holder["record"] = record
+            return self._submission(record)
+
+        return self._change(self._digest(student_id), change)
+
+    def save(self, catalog: Catalog, student_id: str, chat_id: int, doc_type: str, *, kind: str,
+             file_id: str, file_name: str | None, mime_type: str | None, file_size: int | None) -> Submission:
+        """Store a checked file; an earlier file of the same document is replaced."""
+        if catalog.get(doc_type) is None:
+            raise ValueError(f"unknown document {doc_type!r}")
+        new_id = int(self._command("INCR", self.prefix + "next_id"))
+
+        def change(holder):
+            record = holder["record"]
+            if record is None:
+                raise LookupError(f"no submission for {student_id}: choose a track first")
+            record["chat_id"] = int(chat_id)
+            for row in record["documents"]:
+                if row["doc_type"] == doc_type and row["status"] != REPLACED:
+                    row["status"] = REPLACED
+            record["documents"].append({
+                "id": new_id, "student_id": str(student_id), "doc_type": doc_type, "kind": kind,
+                "file_id": file_id, "file_name": file_name, "mime_type": mime_type, "file_size": file_size,
+                "status": UPLOADED, "reason": None, "reviewer": None, "uploaded_at": now_iso(), "reviewed_at": None,
+            })
+            self._refresh(record, catalog)
+            return self._submission(record)
+
+        return self._change(self._digest(student_id), change)
+
+    def submit(self, catalog: Catalog, student_id: str, chat_id: int) -> SubmitResult:
+        """Blocked while a required document is missing; otherwise every new
+        file goes to review and the submission becomes 'under review'."""
+
+        def change(holder):
+            record = holder["record"]
+            submission = self._submission(record)
+            if submission is None:
+                raise LookupError(f"no submission for {student_id}: choose a track first")
+            missing = missing_required(catalog, submission.track, submission.documents)
+            if missing:
+                holder["record"] = None  # nothing changes
+                return SubmitResult(missing=missing, sent=[], submission=submission)
+            relevant = {doc.id for doc in catalog.for_track(submission.track)}
+            new_ids = {doc.id for doc in submission.documents.values()
+                       if doc.doc_type in relevant and doc.status == UPLOADED}
+            if new_ids:
+                for row in record["documents"]:
+                    if row["id"] in new_ids:
+                        row["status"] = UNDER_REVIEW
+                record.update(submitted_at=now_iso(), chat_id=int(chat_id))
+            self._refresh(record, catalog)
+            submission = self._submission(record)
+            sent = [doc for doc in submission.documents.values() if doc.id in new_ids]
+            return SubmitResult(missing=[], sent=sent, submission=submission)
+
+        return self._change(self._digest(student_id), change)
+
+    def review(self, catalog: Catalog, document_id: int, *, verified: bool, reviewer: str,
+               reason: str | None = None) -> ReviewResult | None:
+        """Verify or reject one file. None if it is no longer waiting for review
+        (already decided, or replaced by a newer upload)."""
+        if not verified and reason not in REJECT_REASONS:
+            raise ValueError(f"unknown reject reason {reason!r}")
+        digest = self._command("HGET", self.prefix + "owner", int(document_id))
+        if not digest:
+            return None
+
+        def change(holder):
+            record = holder["record"]
+            row = next((row for row in (record or {}).get("documents", []) if row["id"] == int(document_id)), None)
+            if row is None or row["status"] != UNDER_REVIEW:
+                holder["record"] = None
+                return None
+            before = record["status"]
+            row.update(status=VERIFIED if verified else REJECTED, reason=None if verified else reason,
+                       reviewer=reviewer, reviewed_at=now_iso())
+            after = self._refresh(record, catalog)
+            return ReviewResult(document=_stored(row), submission=self._submission(record),
+                                completed=before != VERIFIED and after == VERIFIED)
+
+        return self._change(str(digest), change)
+
+    def pending_reviews(self, limit: int = 50) -> list[tuple[StoredDocument, str]]:
+        """(file, track) pairs waiting for the admissions office, oldest first."""
+        ids = sorted(int(member) for member in self._command("SMEMBERS", self.prefix + "review") or []
+                     if str(member).isdigit())
+        if not ids:
+            return []
+        digests = self._command("HMGET", self.prefix + "owner", *ids) or []
+        keys = sorted({str(digest) for digest in digests if digest})
+        records = dict(zip(keys, self._command("MGET", *(self._record_key(key) for key in keys)) or [])) if keys else {}
+        opened: dict[str, dict | None] = {}
+        pending = []
+        for document_id, digest in zip(ids, digests):
+            if not digest:
+                continue
+            if digest not in opened:
+                try:
+                    opened[digest] = self._open(records.get(str(digest)))
+                except StorageError:  # one unreadable record must not hide every other file
+                    opened[digest] = None
+            record = opened[digest] or {}
+            row = next((row for row in record.get("documents", []) if row["id"] == document_id), None)
+            if row is not None and row["status"] == UNDER_REVIEW:  # the index may lag behind a record
+                pending.append((_stored(row), record["track"]))
+            if len(pending) >= limit:
+                break
+        return pending
+
+
+_stores: dict[Any, Any] = {}
+
+
+def _redis_store() -> RedisDocumentStore | None:
+    """The bot's Redis database, unless DOCUMENTS_DB_PATH asks for SQLite."""
+    if os.getenv("DOCUMENTS_DB_PATH", "").strip():
+        return None
+    import bot_store
+
+    config, cipher = bot_store.redis_config(), bot_store._cipher()
+    secret = ((os.getenv("WEB_SESSION_SECRET") or "").strip() or (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip())
+    if not config or cipher is None or not secret:
+        return None
+    signature = ("redis", config, (os.getenv("WEB_SESSION_SECRET") or "").strip(),
+                 (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip())
+    if signature not in _stores:
+        _stores[signature] = RedisDocumentStore(*config, cipher, secret)
+    return _stores[signature]
+
+
+def store() -> DocumentStore | RedisDocumentStore:
+    """Where submissions are kept: the bot's Redis database when one is set up
+    (it outlives Vercel's cold starts), else the SQLite file at DB_PATH. Each is
+    opened once per process."""
+    redis = _redis_store()
+    if redis is not None:
+        return redis
     path = Path(DB_PATH)
     if path not in _stores:
         _stores[path] = DocumentStore(path)
