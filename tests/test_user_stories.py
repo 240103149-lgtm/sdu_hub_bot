@@ -446,6 +446,18 @@ class US5GradesTests(BotHarness):
         names.start()
         self.app.user_data[42]['portal'] = {'student_id': '240103149', 'cookies': {}}
 
+    async def test_semester_buttons_name_the_semester(self):
+        """Usability: the buttons say which semester they open, not a bare number."""
+        import grade
+        import grade_bot
+        semesters = [grade.Semester(title=f"2025 - 2026. {n}", courses=[]) for n in (1, 2)]
+        rows = grade_bot._keyboard(semesters, 0, 'kk').inline_keyboard
+        self.assertEqual([[b.text for b in row] for row in rows],
+                         [['Келесі семестр ▶'], ['✓ 2025–26 · 1', '2025–26 · 2']])
+        rows = grade_bot._keyboard(semesters, 1, 'en').inline_keyboard
+        self.assertEqual([b.callback_data for b in rows[0]], ['gr:0'])
+        self.assertEqual(rows[1][1].text, '✓ 2025–26 · 2')
+
     async def test_unpublished_grade_is_labelled_not_zero(self):
         import grade_bot
         with patch.object(grade_bot.grade, 'fetch_transcript', new=AsyncMock(return_value=[semester_with_unpublished_grades()])):

@@ -331,7 +331,7 @@ async def cmd_unlink(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 # ------------------------------------------------------------- transcript ----
 
 TRANSCRIPT_TTL = 300  # seconds a downloaded transcript is reused while the student flips pages
-NUMBERS_PER_ROW = 6
+NUMBERS_PER_ROW = 3  # semester buttons ("2025–26 · 1") per row
 
 # Kept in memory (not in user_data): parsed pages are cheap to re-download.
 _CACHE: dict[int, tuple[float, list[grade.Semester]]] = {}
@@ -437,7 +437,7 @@ async def _page(semesters: list[grade.Semester], index: int, lang: str):
     names = await _translate_names([c.name for c in sem.courses], lang)
     return (
         _render(sem, index, len(semesters), lang, names),
-        _keyboard(index, len(semesters), lang),
+        _keyboard(semesters, index, lang),
     )
 
 
@@ -480,18 +480,24 @@ async def course_page(matches: list[tuple[grade.Semester, grade.Course]], lang: 
     return _render_courses(matches, lang, names), keyboard
 
 
-def _keyboard(index: int, total: int, lang: str) -> InlineKeyboardMarkup:
-    """Top: Previous / Now. Below: the semester numbers, the open one marked."""
+def _short(sem: grade.Semester, index: int) -> str:
+    """A semester button: "2025–26 · 1" from "2025 - 2026. 1" (else its number)."""
+    match = re.match(r"^(\d{4})\s*-\s*(\d{4})\.\s*(\d+)$", sem.title)
+    return f"{match.group(1)}–{match.group(2)[2:]} · {match.group(3)}" if match else str(index + 1)
+
+
+def _keyboard(semesters: list[grade.Semester], index: int, lang: str) -> InlineKeyboardMarkup:
+    """Top: the previous and the next semester. Below: every semester by its
+    year and number ("2025–26 · 1"), the open one marked with ✓."""
+    total = len(semesters)
     top = []
     if index > 0:
         top.append(InlineKeyboardButton(t("btn_prev", lang), callback_data=f"gr:{index - 1}"))
-    top.append(InlineKeyboardButton(t("btn_now", lang), callback_data="gr:now"))
-
-    numbers = [
-        InlineKeyboardButton(f"• {i + 1}" if i == index else str(i + 1), callback_data=f"gr:{i}")
-        for i in range(total)
-    ]
-    rows = [top] + [numbers[i : i + NUMBERS_PER_ROW] for i in range(0, total, NUMBERS_PER_ROW)]
+    if index < total - 1:
+        top.append(InlineKeyboardButton(t("btn_next", lang), callback_data=f"gr:{index + 1}"))
+    labels = [("✓ " if i == index else "") + _short(sem, i) for i, sem in enumerate(semesters)]
+    buttons = [InlineKeyboardButton(label, callback_data=f"gr:{i}") for i, label in enumerate(labels)]
+    rows = ([top] if top else []) + [buttons[i : i + NUMBERS_PER_ROW] for i in range(0, total, NUMBERS_PER_ROW)]
     return InlineKeyboardMarkup(rows)
 
 
