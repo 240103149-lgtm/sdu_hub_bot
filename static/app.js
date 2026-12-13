@@ -575,6 +575,16 @@
       action.addEventListener('click', () => codeOnly ? openAccount(account, 'code') : connected ? disconnectAccount(account) : openAccount(account));
       card.append(info, action); connections.append(card);
     });
+    // No account yet: one tap tries everything with the test account's sample data.
+    const anyConnected = ['mysdu', 'moodle'].some(account => ['ready', 'unavailable', 'code_required'].includes(weekData?.[account]?.status));
+    if (weekData && !anyConnected) {
+      const demo = el('div', 'connection-card demo-card');
+      const text = el('div'); text.append(el('strong', '', t('demoTitle')), el('p', 'caption', t('demoText')));
+      const button = el('button', 'button small', t('demoButton'));
+      button.type = 'button'; button.disabled = weekBusy;
+      button.addEventListener('click', useDemo);
+      demo.append(text, button); connections.append(demo);
+    }
     const firstKey = weekData?.month_start || requestedWeek || campusDay(Date.now()).slice(0, 7) + '-01';
     const first = new Date(firstKey + 'T12:00:00Z');
     $('week-range').textContent = t('calendarMonths')[first.getUTCMonth()] + ' ' + first.getUTCFullYear();
@@ -681,6 +691,13 @@
     } catch (error) { $('account-error').textContent = error instanceof TypeError ? t('weekLoadError') : error.message; }
     finally { payload.password = ''; payload.code = ''; authBusy = false; renderAccountDialog(); }
   });
+  async function useDemo() {
+    try {
+      const response = await fetch('/api/me/demo', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-SDU-Hub': '1' }, body: '{}' });
+      if (!response.ok) throw new Error();
+      clearChat(); await loadWeek();
+    } catch { $('week-status').textContent = t('demoError'); }
+  }
   async function disconnectAccount(account) {
     try {
       const response = await fetch('/api/me/disconnect', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-SDU-Hub': '1' }, body: JSON.stringify({ account }) });
@@ -699,12 +716,12 @@
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
     tabs[next].focus(); showTab(tabs[next].dataset.view);
   });
-  /* --- theme: dark by default, light when chosen (saved on this device) --- */
+  /* --- theme: light by default, dark when chosen (saved on this device) --- */
   function applyTheme(theme) {
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]').setAttribute('content', theme === 'light' ? '#f2f2f7' : '#000000');
+    document.querySelector('meta[name="theme-color"]').setAttribute('content', theme === 'light' ? '#f3f3f3' : '#14143a');
   }
-  applyTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
   $('theme-toggle').addEventListener('click', () => {
     const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
     applyTheme(next);

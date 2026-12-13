@@ -253,6 +253,20 @@ async def _demo_sign_in(body: Credentials, request: Request, response: Response,
     return {"status": "connected", "demo": True}
 
 
+@router.post("/demo")
+async def demo_login(request: Request, response: Response):
+    """"Use the test account" on My calendar: MySDU and Moodle as the test account in
+    one tap (sample data only, nothing sent to the university). Off with the account."""
+    same_origin(request)
+    _cipher()
+    if not demo_account.credentials():
+        raise HTTPException(404, detail="demo_off")
+    for account in ("mysdu", "moodle"):
+        write_session(response, request, account, demo_account.session())
+    clear_session(response, "pending")
+    return {"status": "connected", "demo": True}
+
+
 @router.post("/mysdu/login")
 async def portal_login(body: Credentials, request: Request, response: Response):
     same_origin(request)

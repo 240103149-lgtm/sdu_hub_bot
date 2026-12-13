@@ -625,3 +625,105 @@ body[data-view="map"] footer { display: none; }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 .visually-hidden { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* ===== Colour layer (13.12.2026): the SDU University palette on top of the calm base =====
+   Taken from sdu.edu.kz: navy #212153 (menus, headings), peach-orange #F2A066
+   (language switch, accents), gold from the logo, and a light grey page. Each
+   section has its own accent (--accent). Light is the default theme; dark is navy. */
+:root {
+  --brand-blue: #212153; --brand-purple: #3b3b8f; --brand-teal: #1f8a83;
+  --brand-orange: #e8833a; --brand-pink: #b23a48; --brand-yellow: #c9a15a;
+  --sdu-peach: #f2a066;
+  --brand-gradient: linear-gradient(120deg, #212153 0%, #3b3b8f 50%, #e8833a 100%);
+  --accent: var(--brand-blue);
+  --accent-soft: rgba(242, 160, 102, .16);
+  --link: #f2a066;
+  --primary: #f2a066; --primary-ink: #212153;
+  --bg: #14143a; --bg-raised: #1a1a48; --card: #1f1f52; --card-2: #282862; --card-3: #333373;
+  --hair: rgba(200, 200, 255, .14); --rim: rgba(200, 200, 255, .2);
+}
+:root[data-theme="light"] {
+  --bg: #f3f3f3; --bg-raised: #fff; --card: #fff; --card-2: #f1f1f7; --card-3: #e4e4ef;
+  --ink: #212153; --ink-2: rgba(33, 33, 83, .74); --ink-3: rgba(33, 33, 83, .52);
+  --hair: rgba(33, 33, 83, .1); --rim: rgba(33, 33, 83, .14);
+  --link: #c46a2b; --primary: #212153; --primary-ink: #fff;
+  --glass-shadow: 0 10px 36px rgba(33, 33, 83, .16);
+}
+#panel-home { --accent: #c46a2b; --accent-soft: rgba(242, 160, 102, .2); }
+#panel-chat { --accent: var(--brand-purple); --accent-soft: rgba(59, 59, 143, .12); }
+#panel-events { --accent: #c46a2b; --accent-soft: rgba(242, 160, 102, .2); }
+#panel-map { --accent: var(--brand-teal); --accent-soft: rgba(31, 138, 131, .14); }
+#panel-schedule { --accent: var(--brand-pink); --accent-soft: rgba(178, 58, 72, .12); }
+#panel-guide { --accent: #8a6a2a; --accent-soft: rgba(201, 161, 90, .2); }
+:root:not([data-theme="light"]) .panel { --accent: var(--sdu-peach); --accent-soft: rgba(242, 160, 102, .16); }
+
+:root[data-theme="light"] body {
+  background:
+    radial-gradient(900px 520px at 15% 8%, rgba(33, 33, 83, .10), transparent 70%),
+    radial-gradient(800px 480px at 88% 4%, rgba(242, 160, 102, .22), transparent 70%),
+    linear-gradient(180deg, #f6f6f8 0%, #ececf2 100%);
+  background-attachment: fixed;
+}
+body {
+  background:
+    radial-gradient(900px 520px at 15% 8%, rgba(90, 90, 200, .25), transparent 70%),
+    radial-gradient(800px 480px at 88% 4%, rgba(242, 160, 102, .16), transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+/* top bar: a brand mark and coloured active tab */
+.hub-mark { background: var(--brand-gradient); color: #fff; }
+.tab[aria-selected="true"] { color: #fff; background: #212153; box-shadow: 0 6px 18px rgba(33, 33, 83, .3); }
+:root:not([data-theme="light"]) .tab[aria-selected="true"] { background: var(--sdu-peach); color: #212153; }
+.tabbar-item[aria-current="page"] { color: #c46a2b; }
+.tabbar-assistant { background: var(--brand-gradient); color: #fff; }
+.pill-button { background: var(--sdu-peach); color: #212153; }
+.langs { background: rgba(242, 160, 102, .22); }
+.lang[aria-pressed="true"] { background: var(--sdu-peach); color: #212153; }
+
+/* headings: coloured eyebrow pills and a gradient on the big titles */
+.eyebrow { display: inline-block; padding: 6px 16px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.hero-title, .page-heading h1 { background: var(--brand-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
+:root:not([data-theme="light"]) .hero-title, :root:not([data-theme="light"]) .page-heading h1 { background: linear-gradient(120deg, #ffffff 0%, #f2a066 100%); -webkit-background-clip: text; background-clip: text; }
+.section-title { color: var(--ink); }
+.page-heading { position: relative; }
+.hero { position: relative; }
+
+/* buttons */
+.button { background: #212153; color: #fff; box-shadow: 0 8px 22px rgba(33, 33, 83, .28); }
+.button:hover { background: #2d2d6e; }
+:root:not([data-theme="light"]) .button { background: var(--sdu-peach); color: #212153; }
+.button.secondary { background: var(--card); color: var(--accent); border-color: var(--accent); box-shadow: none; }
+.text-button { color: var(--accent); font-weight: 600; }
+.segmented button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+/* cards: shadow and a coloured top edge */
+.feature-card, .event-card, .news-card, .connection-card, .chat-shell, .notification {
+  box-shadow: 0 14px 36px rgba(33, 33, 83, .1);
+}
+.feature-card { border-top: 6px solid #212153; }
+.feature-card.deadline-feature { border-top-color: var(--brand-orange); }
+.feature-card.class-feature { border-top-color: #212153; }
+.feature-card.map-feature { border-top-color: var(--brand-teal); }
+.feature-kicker { color: var(--accent); }
+.deadline-feature .feature-kicker { color: #d9661a; }
+.map-feature .feature-kicker { color: var(--brand-teal); }
+.event-card { border-top: 5px solid var(--sdu-peach); }
+.event-date { color: #d9661a; font-weight: 700; }
+.news-card { border-left: 6px solid var(--accent); }
+.connection-card { border-left: 6px solid var(--accent); }
+.chat-shell { border-top: 6px solid #212153; }
+.guide-body h2, .guide-body h3 { color: var(--accent); }
+.guide-body th { background: var(--accent-soft); color: var(--ink); }
+.calendar-day.today { box-shadow: inset 0 0 0 2px var(--sdu-peach); }
+
+/* My calendar: the test account card */
+.demo-card { border-left-color: var(--sdu-peach); background: linear-gradient(120deg, rgba(242, 160, 102, .22), rgba(201, 161, 90, .14)); }
+.demo-card .button { white-space: nowrap; }
+@media (max-width: 640px) { .demo-card { flex-direction: column; align-items: flex-start; } }
+
+/* map: coloured controls */
+.map-free[aria-pressed="true"] { color: var(--brand-teal); }
+.map-floor[aria-checked="true"] { color: #fff; }
+.map-rail-knob { background: var(--brand-teal); }

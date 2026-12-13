@@ -80,6 +80,14 @@ class DemoAccountTests(unittest.IsolatedAsyncioTestCase):
         reminded = notifications.upcoming_personal(demo_account.timetable(), monday, any_day=True)
         self.assertEqual([item['title'] for item in reminded], ['Software Architecture'])
 
+    async def test_one_tap_test_account_on_my_calendar(self):
+        response = await self.client.post('/api/me/demo', headers=self.headers, json={})
+        self.assertEqual(response.json(), {'status': 'connected', 'demo': True})
+        data = (await self.client.get('/api/me/month')).json()
+        self.assertEqual((data['mysdu']['demo'], data['moodle']['demo']), (True, True))
+        with patch.dict(os.environ, {'DEMO_ACCOUNT_PASSWORD': 'off'}):
+            self.assertEqual((await self.client.post('/api/me/demo', headers=self.headers, json={})).status_code, 404)
+
     async def test_wrong_password_is_refused_and_counted(self):
         response = await self.sign_in('mysdu', password='wrong')
         self.assertEqual((response.status_code, response.json()['detail']), (401, 'bad_credentials'))
