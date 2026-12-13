@@ -437,6 +437,10 @@ async def fetch_transcript(
     cookies: dict[str, str], transport: httpx.AsyncBaseTransport | None = None
 ) -> list[Semester]:
     """Download the Transcript page with a saved portal session and parse it."""
+    import demo_account  # imported here: demo_account imports this module
+
+    if demo_account.is_demo_cookies(cookies):  # the test account: sample data, MySDU is never asked
+        return demo_account.transcript()
     async with httpx.AsyncClient(
         cookies=cookies, follow_redirects=True, timeout=TIMEOUT, headers=HEADERS, transport=transport
     ) as client:

@@ -65,6 +65,21 @@ class DemoAccountTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await saved_schedule.load(DEMO['DEMO_ACCOUNT_ID']))
         self.assertFalse(any(':schedule:' in key for key in self.redis.values))
 
+    async def test_bot_reads_sample_data_for_the_test_account(self):
+        import notifications
+        import portal_schedule
+        cookies = demo_account.portal_cookies()
+        with patch.object(httpx.AsyncClient, 'send', new=AsyncMock(side_effect=no_network)):
+            self.assertEqual(len(await portal_schedule.fetch_schedule(cookies)), len(demo_account.TIMETABLE))
+            self.assertEqual((await grade.fetch_transcript(cookies))[0].gpa, '3.42')
+            upcoming = await moodle.fetch_deadlines(demo_account.session(), upcoming_only=True)
+        self.assertEqual([item.title for item in upcoming][0], 'Lab 4: Architecture diagram')
+        # Its classes are reminded any week, also outside the teaching terms.
+        monday = datetime(2027, 8, 2, 8, 45, tzinfo=rooms.CAMPUS_TZ)  # no term: August
+        self.assertEqual(notifications.upcoming_personal(demo_account.timetable(), monday), [])
+        reminded = notifications.upcoming_personal(demo_account.timetable(), monday, any_day=True)
+        self.assertEqual([item['title'] for item in reminded], ['Software Architecture'])
+
     async def test_wrong_password_is_refused_and_counted(self):
         response = await self.sign_in('mysdu', password='wrong')
         self.assertEqual((response.status_code, response.json()['detail']), (401, 'bad_credentials'))

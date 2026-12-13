@@ -30,6 +30,7 @@ from telegram.error import Forbidden, TelegramError
 
 import bot_store
 import core
+import demo_account
 import i18n
 import moodle
 import reminder_demo
@@ -193,9 +194,10 @@ def _lead_key(base: str, lead: int, kind: str) -> str:
 _calendar_warned: set = set()  # days on which the "calendar ran out" warning was logged
 
 
-def upcoming_personal(items, now, chosen=(15,)):
-    # Classes only on teaching days of the academic calendar (data/teaching_terms.json).
-    if not student_schedule.active(now.date()):
+def upcoming_personal(items, now, chosen=(15,), any_day=False):
+    # Classes only on teaching days of the academic calendar (data/teaching_terms.json);
+    # the test account's sample timetable (any_day) runs every week, so it can be tried any time.
+    if not any_day and not student_schedule.active(now.date()):
         last = student_schedule.last_teaching_day()
         if (last is None or now.date() > last) and now.date() not in _calendar_warned:
             _calendar_warned.add(now.date())
@@ -319,7 +321,8 @@ async def _check_user(app, user_id: int, now: datetime) -> None:
         except (rooms.ScheduleError, OSError, ValueError):
             log.warning("Class reminders skipped: timetable unavailable")
         try:
-            for item in upcoming_personal(raw, now, leads(data, "class")):
+            for item in upcoming_personal(raw, now, leads(data, "class"),
+                                         any_day=demo_account.is_demo_cookies((portal or {}).get("cookies"))):
                 messages.append((item["key"], item["at"], _class_text(
                     labels, item["title"], item["start"], item["room"]), item["key"]))
                 skipped.update({key: item["at"] for key in item["skip"]})

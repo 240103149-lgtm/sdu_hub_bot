@@ -259,6 +259,10 @@ async def fetch_deadlines(session: dict, transport: httpx.AsyncBaseTransport | N
     }
     if window:
         args["timesortfrom"], args["timesortto"] = window
+    if session.get("demo") is True:  # the test account: sample deadlines, Moodle is never asked
+        import demo_account  # imported here: demo_account imports this module
+
+        return demo_account.deadlines_between(args["timesortfrom"], args["timesortto"])
     mode = session.get("mode")
     cookies = session.get("cookies") if mode == "web" else None
     async with _client(transport, cookies) as client:

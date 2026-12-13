@@ -42,6 +42,7 @@ from telegram.ext import (
 import core
 import grade
 import i18n
+import demo_account
 import login_guard
 import notifications
 from grade import PortalError
@@ -192,8 +193,14 @@ async def on_password(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
     typing = asyncio.create_task(keep_typing(context.bot, update.effective_chat.id))
     login = grade.PortalLogin()
     started = time.monotonic()
+    demo = demo_account.is_demo_id(student_id)  # the test account never reaches MySDU
     try:
-        needs_code = await login.submit_credentials(student_id, password)
+        if demo:
+            if not demo_account.matches(student_id, password):
+                raise PortalError("bad_credentials")
+            needs_code = False
+        else:
+            needs_code = await login.submit_credentials(student_id, password)
     except PortalError as exc:
         await login.close()
         if exc.key == "bad_credentials":
@@ -233,7 +240,7 @@ async def on_password(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         await status.edit_text(t("ask_code", lang))
         return ASK_CODE
 
-    _link(context, student_id, login.cookies())
+    _link(context, student_id, demo_account.portal_cookies() if demo else login.cookies())
     await login.close()
     await status.edit_text(t("linked_ok", lang))
     return ConversationHandler.END

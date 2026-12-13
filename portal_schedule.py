@@ -214,6 +214,10 @@ def ajax_form(html: str) -> dict[str, str] | None:
 
 
 async def fetch_schedule(cookies: dict, transport=None) -> list[dict]:
+    import demo_account  # imported here: demo_account imports grade
+
+    if demo_account.is_demo_cookies(cookies):  # the test account: sample timetable, MySDU is never asked
+        return demo_account.timetable()
     async with httpx.AsyncClient(follow_redirects=True, timeout=grade.TIMEOUT,
                                  headers=grade.HEADERS, transport=transport) as client:
         for name, value in cookies.items():

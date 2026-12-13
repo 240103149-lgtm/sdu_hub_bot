@@ -528,6 +528,17 @@ class US7AuthenticationTests(BotHarness):
         await self.text(student_id)
         await self.text(password)
 
+    async def test_the_test_account_signs_in_without_mysdu(self):
+        """The commission's test account: sample data in the bot too, MySDU is never asked."""
+        FakePortal.password_ok = False  # asking MySDU would fail the sign-in
+        with patch.dict(os.environ, {'DEMO_ACCOUNT_ID': '000000000', 'DEMO_ACCOUNT_PASSWORD': 'offline-demo-password'}):
+            await self.sign_in(student_id='000000000', password='wrong')
+            self.assertEqual(self.edited_texts()[-1], retry_text(4))
+            await self.text('offline-demo-password')
+        portal = self.app.user_data[42]['portal']
+        self.assertEqual((portal['student_id'], portal['cookies']), ('000000000', {'sduhub_demo': '1'}))
+        self.ai.assert_not_awaited()
+
     async def test_five_wrong_passwords_lock_the_account(self):
         FakePortal.password_ok = False
         await self.sign_in()

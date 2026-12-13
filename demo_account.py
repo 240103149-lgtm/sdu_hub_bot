@@ -1,6 +1,6 @@
-"""The test account: try the website with sample data, no real SDU account needed.
+"""The test account: try the website and the bot with sample data, no real SDU account needed.
 
-Sign in on the MySDU or the Moodle form with DEMO_ACCOUNT_ID and
+Sign in on the MySDU or the Moodle form (website) or with /login (bot) with DEMO_ACCOUNT_ID and
 DEMO_ACCOUNT_PASSWORD (see env.example and README). The site then shows a sample
 timetable, sample Moodle deadlines and a sample transcript. Nothing is sent to
 my.sdu.edu.kz or moodle.sdu.edu.kz, nothing is saved, and no real student's
@@ -66,6 +66,25 @@ def session() -> dict:
 
 def is_demo(session: dict | None) -> bool:
     return bool(session) and session.get("demo") is True
+
+
+# The bot keeps a MySDU sign-in as {"student_id", "cookies"}; the test account's
+# "cookies" hold only this marker, so grade.fetch_transcript and
+# portal_schedule.fetch_schedule answer with sample data instead of asking MySDU.
+COOKIE = "sduhub_demo"
+
+
+def portal_cookies() -> dict:
+    return {COOKIE: "1"}
+
+
+def is_demo_cookies(cookies: dict | None) -> bool:
+    return bool(cookies) and cookies.get(COOKIE) == "1"
+
+
+def deadlines_between(start: int, end: int) -> list[moodle.Deadline]:
+    """The sample Moodle deadlines due in [start, end] (moodle.fetch_deadlines)."""
+    return [item for item in deadlines() if start <= item.due <= end]
 
 
 def timetable() -> list[dict]:

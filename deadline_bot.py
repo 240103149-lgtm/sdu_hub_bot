@@ -40,6 +40,7 @@ from telegram.ext import (
 
 import core
 import i18n
+import demo_account
 import login_guard
 import moodle
 import reminder_demo
@@ -293,7 +294,12 @@ async def on_password(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
     typing = asyncio.create_task(keep_typing(context.bot, chat_id))
     started = time.monotonic()
     try:
-        session = await moodle.login(username, password)
+        if demo_account.is_demo_id(username):  # the test account never reaches Moodle
+            if not demo_account.matches(username, password):
+                raise MoodleError("bad_credentials")
+            session = demo_account.session()
+        else:
+            session = await moodle.login(username, password)
         login_guard.log_timing("moodle", "sign-in", time.monotonic() - started)
     except MoodleError as exc:
         text = _error_text(exc, lang)
