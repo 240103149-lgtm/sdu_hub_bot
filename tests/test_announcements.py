@@ -273,22 +273,34 @@ class NewsBotTests(BotHarness):
         self.assertIn('Telegram is temporarily unavailable', self.last_text())
         self.assertIn('A Literary Evening', self.last_text())
 
+    def edited_buttons(self):
+        return [[(b.text, b.callback_data) for b in row] for row in self.edit.call_args.kwargs['reply_markup'].inline_keyboard]
+
     async def test_subscribe_choose_topics_and_unsubscribe(self):
         await self.tap('news:sub')
         self.assertIn('Announcement alerts', self.last_edit())
+        # off: only "turn on" and "back", no topic buttons to puzzle over
+        self.assertEqual([[d for _, d in row] for row in self.edited_buttons()], [['news:on'], ['news:v:all:all']])
         before = time.time()
         await self.tap('news:on')
         data = self.app.user_data[42]
         self.assertTrue(data['announcement_notifications'])
         self.assertGreaterEqual(data['announcements_since'], before)
+        self.assertIn('Alerts are on', self.last_edit())
+        self.assertIn('Now: all topics', self.last_edit())
+        self.assertEqual(self.edited_buttons()[0], [('✅ All topics', 'news:st:all')])
         await self.tap('news:st:scholarships')
         await self.tap('news:st:sports')
         self.assertEqual(data['announcement_topics'], ['scholarships', 'sports'])
+        self.assertEqual(self.edited_buttons()[0], [('All topics', 'news:st:all')])
         await self.tap('news:st:sports')
         self.assertEqual(data['announcement_topics'], ['scholarships'])
-        self.assertIn('Scholarships', self.last_edit())
+        self.assertIn('Now: 💰 Scholarships', self.last_edit())
+        await self.tap('news:st:all')
+        self.assertEqual(data['announcement_topics'], [])
         await self.tap('news:on')
         self.assertFalse(data['announcement_notifications'])
+        self.assertIn('Turn on alerts', str(self.edited_buttons()))
 
     async def test_groups_can_read_but_not_subscribe(self):
         await self.text('/news', user_id=-100, chat_type='group')

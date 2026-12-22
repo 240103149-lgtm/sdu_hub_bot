@@ -107,20 +107,25 @@ def keyboard(lang: str, topic: str, source: str, data: dict, private: bool) -> I
 
 
 def render_subscription(data: dict, lang: str, paused: bool = False) -> tuple[str, InlineKeyboardMarkup]:
+    """Two clear states. Off: what alerts are and one button to turn them on.
+    On: the topics to choose ("All topics" by default) and a button to turn off."""
     t = labels(lang)
+    back = [InlineKeyboardButton(t["back"], callback_data="news:v:all:all")]
+    if not notifications.enabled(data, "announcement_notifications"):
+        text = t["sub_title"] + "\n\n" + t["sub_off_text"]
+        return text, InlineKeyboardMarkup([[InlineKeyboardButton(t["sub_enable"], callback_data="news:on")], back])
     topics = announcements.wanted_topics(data)
     chosen = ", ".join(t["topics"][name] for name in announcements.TOPICS if name in topics)
-    text = "\n\n".join([
-        t["sub_title"], t["sub_text"],
-        t["sub_some"].format(topics=chosen) if topics else t["sub_all"],
-    ])
+    text = "\n\n".join([t["sub_title"], t["sub_on_text"],
+                         t["sub_now_some"].format(topics=chosen) if topics else t["sub_now_all"]])
     if paused:
         text += "\n\n⚠️ " + i18n.section(core.normalize_lang(lang), "notifications")["service_paused"]
-    toggles = [InlineKeyboardButton(("✅ " if name in topics else "▫️ ") + t["topics"][name],
-                                    callback_data=f"news:st:{name}") for name in announcements.TOPICS]
-    rows = [[InlineKeyboardButton(f"{t['sub_toggle']} · {subscription_state(data, lang)}", callback_data="news:on")]]
+    mark = lambda selected, label: f"✅ {label}" if selected else label
+    rows = [[InlineKeyboardButton(mark(not topics, t["sub_all_topics"]), callback_data="news:st:all")]]
+    toggles = [InlineKeyboardButton(mark(name in topics, t["topics"][name]), callback_data=f"news:st:{name}")
+               for name in announcements.TOPICS]
     rows += [toggles[i:i + 2] for i in range(0, len(toggles), 2)]
-    rows.append([InlineKeyboardButton(t["back"], callback_data="news:v:all:all")])
+    rows += [[InlineKeyboardButton(t["sub_disable"], callback_data="news:on")], back]
     return text, InlineKeyboardMarkup(rows)
 
 
@@ -202,6 +207,8 @@ async def on_subscription(update, context):
             # Only posts published from now on are pushed: no backlog flood.
             data["announcements_since"] = time.time()
             data.pop("reminders_blocked", None)
+    elif parts[1] == "st" and len(parts) == 3 and parts[2] == "all":
+        data["announcement_topics"] = []  # every topic
     elif parts[1] == "st" and len(parts) == 3 and parts[2] in announcements.TOPICS:
         topics = announcements.wanted_topics(data)
         topics.symmetric_difference_update({parts[2]})
